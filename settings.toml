@@ -1,5 +1,5 @@
 # MintVyuha non-secret settings (committed).
-# Secrets live only in .env (git-ignored): see .env.example.
+# The only secret needed to run the project is the LLM key in .env (see .env.example).
 
 [llm]
 base_url = "https://openrouter.ai/api/v1"
@@ -27,3 +27,10 @@ timezone = "Asia/Kolkata"            # market data is stored in exchange time (I
 universe = "NSE_EQ"                  # all EQ-series scripts (~2,350)
 intraday_timeframes = ["1H", "15M", "5M"]
 completeness_threshold = 0.98        # a day is "complete" when >= 98% of symbols have all bars
+
+[database]
+host = "127.0.0.1"
+port = 5433               # published by docker-compose.yml on this machine only
+name = "mintvyuha"
+user = "mintvyuha"
+# Password: POSTGRES_PASSWORD from .env if set, otherwise the local default "mintvyuha_local".

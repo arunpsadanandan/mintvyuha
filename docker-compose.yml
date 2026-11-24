@@ -10,7 +10,8 @@ services:
     environment:
       POSTGRES_DB: mintvyuha
       POSTGRES_USER: mintvyuha
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      # Local default so the project runs with no extra setup. On a server, set POSTGRES_PASSWORD in .env.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mintvyuha_local}
       TZ: Asia/Kolkata
     ports:
       - "127.0.0.1:5433:5432"   # this machine only; 5433 avoids clashing with another local Postgres
