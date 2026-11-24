@@ -1,0 +1,64 @@
+# Collection: incidents
+# Faults in OUR data and execution pipeline (not in the companies named).
+# Simulated for the CP 3.1 demo; symbols identify which simulated trade was affected.
+
+- id: INC-001
+  type: incident
+  variable_id: data_quality
+  group: execution
+  strategy: all
+  timeframe: 15MIN
+  regime: any
+  date: 2026-09-22
+  status: active
+  evidence_count: 1
+  affected_trades: [T-0914]
+  text: >
+    Stale price feed from 09:20 to 10:05: quotes 6-12 minutes old were treated as
+    live. One 15MIN demand-zone entry (ICICIBANK) fired on a phantom zone touch and
+    was stopped out. Trade should be excluded from strategy evaluation.
+
+- id: INC-002
+  type: incident
+  variable_id: data_quality
+  group: execution
+  strategy: all
+  timeframe: 15MIN
+  regime: any
+  date: 2026-10-06
+  status: active
+  evidence_count: 1
+  affected_trades: [T-0951]
+  text: >
+    Live-feed connection dropped at 09:15 and the drop went undetected until
+    09:50. One entry (MARUTI) used a stale touch. Exclude from evaluation.
+
+- id: INC-003
+  type: incident
+  variable_id: data_quality
+  group: execution
+  strategy: all
+  timeframe: 15MIN
+  regime: any
+  date: 2026-10-13
+  status: active
+  evidence_count: 1
+  affected_trades: [T-0962]
+  text: >
+    Provider failover lagged 4 minutes at the open; one entry (SUNPHARMA) was
+    placed on a price that had already moved through the zone. Exclude.
+
+- id: INC-004
+  type: incident
+  variable_id: intraday.auto_plan_min_score
+  group: strategy_threshold
+  strategy: seiden
+  timeframe: any
+  regime: any
+  date: 2026-08-08
+  status: active
+  evidence_count: 2
+  text: >
+    Repeated rapid writes to min score left it at 18 of 22 for two sessions
+    instead of 14, silently blocking almost every plan. Root cause: automated
+    re-proposals of the same change.

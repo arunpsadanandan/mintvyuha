@@ -1,0 +1,79 @@
+# Collection: research findings
+# Conclusions from backtests and live reviews. Synthetic, for the CP 3.1 demo.
+
+- id: FND-001
+  type: research_finding
+  variable_id: intraday.entry_start_hour
+  group: time
+  strategy: seiden
+  timeframe: any
+  regime: any
+  date: 2026-05-31
+  status: active
+  evidence_count: 286000
+  text: >
+    Multi-year intraday backtest of zone touches: about 90% of touches happen in
+    the first 75 minutes, and touches before 10:30 reach a 1R target about 10%
+    of the time, versus about 50% for touches between 10:30 and 14:00. The
+    opening session is dominated by gap noise and stop runs.
+
+- id: FND-002
+  type: research_finding
+  variable_id: intraday.entry_start_hour
+  group: time
+  strategy: seiden
+  timeframe: 15MIN
+  regime: range
+  date: 2026-09-30
+  status: active
+  evidence_count: 40
+  text: >
+    Live paper review over 40 sessions in a range-bound market: 15MIN demand-zone
+    entries taken before 10:30 averaged -0.4R, while entries after 10:30 averaged
+    +0.2R. A 10:30 start gate would have removed most opening-session losses.
+
+- id: FND-003
+  type: research_finding
+  variable_id: intraday.auto_plan_timeframes
+  group: data
+  strategy: seiden
+  timeframe: 1HRS
+  regime: any
+  date: 2026-05-31
+  status: active
+  evidence_count: 20500
+  text: >
+    For intraday trading, 1HRS zones gave the best target hit rate (about 21%
+    at 1R) while 5MIN zones produced huge touch volume with poor resolution.
+    15MIN zones sit in between.
+
+- id: FND-004
+  type: research_finding
+  variable_id: intraday.entry_start_hour
+  group: time
+  strategy: seiden
+  timeframe: 15MIN
+  regime: trend_up
+  date: 2026-04-10
+  status: superseded
+  superseded_by: FND-001
+  evidence_count: 12
+  text: >
+    Early observation from 12 trades: opening-session zone entries performed
+    best because of morning momentum. Small sample; later contradicted by the
+    multi-year backtest.
+
+- id: FND-005
+  type: research_finding
+  variable_id: seiden.max_zone_touches
+  group: strategy_threshold
+  strategy: seiden
+  timeframe: any
+  regime: any
+  date: 2026-06-20
+  status: active
+  evidence_count: 1800
+  text: >
+    Second-touch zones resolved to target noticeably less often than first-touch
+    (fresh) zones; third touches were close to random. Freshness matters more
+    than the overall odds-enhancer score.

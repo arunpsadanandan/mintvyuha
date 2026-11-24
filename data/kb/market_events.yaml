@@ -1,0 +1,102 @@
+# Collection: market events (market sentiment, group 4)
+# Event dates are real, public announcements (sources below).
+# Trades on those days are SIMULATED paper trades for the CP 3.1 demo.
+# Results announced after market hours take effect in the NEXT session (reaction_session).
+
+- id: EVT-001
+  type: market_event
+  variable_id: event.results_day_blackout
+  group: sentiment
+  strategy: all
+  symbol: TCS
+  sector: IT
+  timeframe: any
+  regime: any
+  date: 2026-10-09            # reaction session
+  event_date: 2026-10-08
+  status: active
+  evidence_count: 1
+  affected_trades: [T-0957]
+  source: https://www.kotakneo.com/news/stocks/it-q2-earnings-fy-2026-27-tcs-hcltech-infosys-results-dates/
+  text: >
+    TCS announced Q2 FY27 results on 8 Oct 2026 after market hours, so 9 Oct was
+    the first session to price them in. The simulated 15MIN demand-zone entry in
+    TCS that morning was stopped out in the opening session.
+
+- id: EVT-002
+  type: market_event
+  variable_id: event.results_day_blackout
+  group: sentiment
+  strategy: all
+  symbol: HCLTECH
+  sector: IT
+  timeframe: any
+  regime: any
+  date: 2026-10-13
+  event_date: 2026-10-12
+  status: active
+  evidence_count: 1
+  affected_trades: [T-0965]
+  source: https://www.kotakneo.com/news/market-news/q2-results-fy-2026-27-hcltech-hdfc-bank-axis-bank-infosys-dates/
+  text: >
+    HCLTech board met on 12 Oct 2026 to approve Q2 FY27 results; 13 Oct was the
+    first reaction session. The simulated opening-session demand-zone entry in
+    HCLTECH was stopped out.
+
+- id: EVT-003
+  type: market_event
+  variable_id: event.results_day_blackout
+  group: sentiment
+  strategy: all
+  symbol: WIPRO
+  sector: IT
+  timeframe: any
+  regime: any
+  date: 2026-10-16
+  event_date: 2026-10-15
+  status: active
+  evidence_count: 1
+  affected_trades: [T-0969]
+  source: https://www.multibagg.ai/market-pulse/articles/wipro-q2-fy27-results-date-cmuy0ka2q00042pl8j86qku19
+  text: >
+    Wipro released Q2 FY27 results on 15 Oct 2026 after market hours; 16 Oct was
+    the reaction session. The simulated opening-session demand-zone entry in WIPRO
+    was stopped out.
+
+- id: EVT-004
+  type: market_event
+  variable_id: event.results_day_blackout
+  group: sentiment
+  strategy: all
+  symbol: HDFCBANK
+  sector: BANK
+  timeframe: any
+  regime: any
+  date: 2026-10-19
+  event_date: 2026-10-17
+  status: active
+  evidence_count: 1
+  affected_trades: [T-0974]
+  source: https://www.kotakneo.com/news/market-news/q2-results-fy-2026-27-hcltech-hdfc-bank-axis-bank-infosys-dates/
+  text: >
+    HDFC Bank announced Q2 FY27 results on Saturday 17 Oct 2026; Monday 19 Oct was
+    the first reaction session. The simulated opening-session demand-zone entry in
+    HDFCBANK was stopped out.
+
+- id: EVT-005
+  type: market_event
+  variable_id: event.macro
+  group: sentiment
+  strategy: all
+  symbol: MARKET
+  sector: ALL
+  timeframe: any
+  regime: any
+  date: 2026-10-07
+  event_date: 2026-10-07
+  status: active
+  evidence_count: 1
+  source: https://www.goodreturns.in/news/rbi-mpc-meeting-october-2026-when-is-repo-rate-decision-check-date-time-agenda-and-what-to-expec-1539093.html
+  text: >
+    RBI monetary policy decision announced at 10:00 IST on 7 Oct 2026. No
+    simulated zone entries were open or triggered around the announcement.

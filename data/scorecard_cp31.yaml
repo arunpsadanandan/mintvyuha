@@ -1,0 +1,27 @@
+# Monitoring output that triggers the review (synthetic, CP 3.1 demo).
+# In the full system this comes from the deterministic scorecard job, not from retrieval.
+slice:
+  strategy: seiden
+  horizon: intraday
+  timeframe: 15MIN
+  side: BUY                    # demand zones
+  entry_window: "09:15-10:30"
+period: {from: 2026-09-07, to: 2026-10-23, sessions: 30}
+current_regime: range          # from the regime classifier
+metrics:
+  trades: 38
+  win_rate_pct: 29
+  expectancy_r: -0.42
+  backtest_band_r: [-0.10, 0.30]
+  trade_count_vs_baseline_pct: -5
+comparison_slices:             # same strategy, other entry windows, same period
+  - {entry_window: "10:30-12:00", trades: 21, expectancy_r: 0.18}
+flag: "Expectancy below backtest band for 30 sessions with sufficient trades (>= 30)."
+losing_trades_of_note:         # trades referenced by memory records
+  - {trade_id: T-0914, date: 2026-09-22, symbol: ICICIBANK, entry: "09:31", result_r: -1.0}
+  - {trade_id: T-0951, date: 2026-10-06, symbol: MARUTI,    entry: "09:24", result_r: -1.0}
+  - {trade_id: T-0957, date: 2026-10-09, symbol: TCS,       entry: "09:22", result_r: -1.0}
+  - {trade_id: T-0962, date: 2026-10-13, symbol: SUNPHARMA, entry: "09:19", result_r: -1.0}
+  - {trade_id: T-0965, date: 2026-10-13, symbol: HCLTECH,   entry: "09:27", result_r: -1.0}
+  - {trade_id: T-0969, date: 2026-10-16, symbol: WIPRO,     entry: "09:18", result_r: -1.0}
+  - {trade_id: T-0974, date: 2026-10-19, symbol: HDFCBANK,  entry: "09:35", result_r: -1.0}

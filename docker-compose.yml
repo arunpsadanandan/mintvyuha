@@ -1,0 +1,26 @@
+# MintVyuha services. Start with:  docker compose up -d
+# mv_worker and mv_web are added when their code exists.
+name: mintvyuha
+
+services:
+  mv_postgres:
+    image: timescale/timescaledb:latest-pg16
+    container_name: mv_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mintvyuha
+      POSTGRES_USER: mintvyuha
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      TZ: Asia/Kolkata
+    ports:
+      - "127.0.0.1:5433:5432"   # this machine only; 5433 avoids clashing with another local Postgres
+    volumes:
+      - mv_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mintvyuha -d mintvyuha"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  mv_pgdata:

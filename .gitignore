@@ -1,0 +1,25 @@
+# secrets and local-only notes
+.env
+CLAUDE.local.md
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+
+# data and generated files (never committed)
+data/private/
+data/raw/
+vectordb/
+outputs/
+cache/
+backups/
+*.csv.gz
+*.parquet
+*.dump
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/

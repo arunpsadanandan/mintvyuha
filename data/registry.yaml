@@ -1,0 +1,208 @@
+# MintVyuha variable registry (CP 3.1 demo subset)
+# ------------------------------------------------
+# One entry per variable the system knows about. Nothing outside this file can be
+# proposed, and nothing can be proposed outside its domain or step cap.
+# Values are illustrative defaults for the paper-trading demo.
+#
+# Variable groups (entries below follow this order):
+#   1 data | 2 environment | 3 time | 4 sentiment | 5 strategy_threshold
+#   6 operational_threshold | 7 execution | 8 portfolio_risk
+#   (Group 2 has no tunable variables in this demo: exchange and account type are fixed.)
+#
+# kind:          context | feature | parameter | eligibility | allocation | limit
+# mutability:    immutable | operator_only | agent_proposable | research_only
+# approval_tier: 1 = one strategy threshold
+#                2 = shared/operational threshold or eligibility change
+#                3 = new rule or structure (research)
+#                0 = never proposed by an agent
+
+variables:
+
+  # ===================== Group 1: Data =====================
+  - id: intraday.disabled_combos
+    group: data
+    kind: eligibility
+    scope: {strategy: seiden, horizon: intraday}
+    type: list[str]          # TIMEFRAME:PATTERN:SIDE
+    domain: {allowed_timeframes: [5MIN, 15MIN, 1HRS], allowed_patterns: [RBR, DBR, RBD, DBD], allowed_sides: [BUY, SELL]}
+    max_change_per_step: 1   # add or remove one combo at a time
+    current: {value: ["1HRS:RBR:BUY"], version: 2, effective_from: 2026-07-30}
+    mutability: agent_proposable
+    approval_tier: 2
+    cooldown_days: 20
+    known_at: zone_formation
+    rationale: "Timeframe x pattern x side combinations excluded from intraday plans."
+
+  # ===================== Group 3: Time =====================
+  - id: intraday.entry_start_hour
+    group: time
+    kind: eligibility
+    scope: {strategy: seiden, horizon: intraday, timeframe: [5MIN, 15MIN, 1HRS]}
+    type: float              # IST hour, 9.25 = 09:15
+    domain: {min: 9.25, max: 11.0, step: 0.25}
+    max_change_per_step: 1.25
+    current: {value: 9.25, version: 1, effective_from: 2026-06-09}
+    mutability: agent_proposable
+    approval_tier: 1
+    cooldown_days: 20
+    known_at: pre_session
+    rationale: "Earliest time a zone touch may trigger an entry. 9.25 = no gate (market open)."
+
+  - id: intraday.entry_cutoff_hour
+    group: time
+    kind: eligibility
+    scope: {strategy: seiden, horizon: intraday}
+    type: float
+    domain: {min: 11.0, max: 15.0, step: 0.5}
+    max_change_per_step: 1.0
+    current: {value: 12.0, version: 2, effective_from: 2026-07-30}
+    mutability: agent_proposable
+    approval_tier: 1
+    cooldown_days: 20
+    known_at: pre_session
+    rationale: "No new entries after this hour; late entries lack time to reach target."
+
+  # ===================== Group 4: Market sentiment =====================
+  - id: event.results_day_blackout
+    group: sentiment
+    kind: eligibility
+    scope: {strategy: seiden, horizon: intraday}
+    type: bool
+    domain: {values: [false, true]}
+    max_change_per_step: 1
+    current: {value: false, version: 0, effective_from: null}
+    mutability: research_only
+    approval_tier: 3
+    cooldown_days: 30
+    known_at: pre_session    # results calendar is published in advance
+    rationale: "Skip zone entries on a stock's results / board-meeting day. New rule; needs research before use."
+
+  # ===================== Group 5: Strategy thresholds =====================
+  - id: intraday.auto_plan_min_score
+    group: strategy_threshold
+    kind: parameter
+    scope: {strategy: seiden, horizon: intraday}
+    type: int                # odds-enhancer score out of 22
+    domain: {min: 10, max: 22, step: 1}
+    max_change_per_step: 1
+    current: {value: 14, version: 3, effective_from: 2026-08-09}
+    mutability: agent_proposable
+    approval_tier: 1
+    cooldown_days: 20
+    known_at: zone_formation
+    rationale: "Minimum odds-enhancer score for a zone to become an intraday plan. Higher = fewer, supposedly better zones."
+
+  - id: seiden.max_zone_touches
+    group: strategy_threshold
+    kind: parameter
+    scope: {strategy: seiden}
+    type: int
+    domain: {min: 0, max: 3, step: 1}
+    max_change_per_step: 1
+    current: {value: 2, version: 1, effective_from: 2026-05-01}
+    mutability: agent_proposable
+    approval_tier: 1
+    cooldown_days: 30
+    known_at: decision_time
+    rationale: "Freshness: each touch consumes resting orders; beyond this the zone is exhausted."
+
+  - id: seiden.base_max_candles
+    group: strategy_threshold
+    kind: parameter
+    scope: {strategy: seiden}
+    type: int
+    domain: {min: 3, max: 8, step: 1}
+    max_change_per_step: 1
+    current: {value: 6, version: 1, effective_from: 2026-05-01}
+    mutability: agent_proposable
+    approval_tier: 1
+    cooldown_days: 30
+    known_at: zone_formation
+    rationale: "Time at level: fewer base candles = sharper supply/demand imbalance."
+
+  - id: seiden.leg_strength_ratio
+    group: strategy_threshold
+    kind: parameter
+    scope: {strategy: seiden}
+    type: float
+    domain: {min: 1.2, max: 3.0, step: 0.1}
+    max_change_per_step: 0.3
+    current: {value: 1.5, version: 1, effective_from: 2026-05-01}
+    mutability: agent_proposable
+    approval_tier: 1
+    cooldown_days: 30
+    known_at: zone_formation
+    rationale: "Strength of move out: leg-out range must exceed base range by this factor."
+
+  - id: intraday.auto_plan_r_target
+    group: strategy_threshold
+    kind: parameter
+    scope: {strategy: seiden, horizon: intraday}
+    type: float
+    domain: {min: 0.5, max: 3.0, step: 0.25}
+    max_change_per_step: 0.5
+    current: {value: 1.0, version: 1, effective_from: 2026-06-01}
+    mutability: agent_proposable
+    approval_tier: 1
+    cooldown_days: 20
+    known_at: decision_time
+    rationale: "Profit target in multiples of initial risk (R)."
+
+  # ===================== Group 6: Operational thresholds =====================
+  - id: intraday.trail_breakeven_r
+    group: operational_threshold
+    kind: parameter
+    scope: {strategy: all, horizon: intraday}
+    type: float
+    domain: {min: 0.2, max: 1.5, step: 0.1}
+    max_change_per_step: 0.2
+    current: {value: 0.3, version: 2, effective_from: 2026-07-12}
+    mutability: agent_proposable
+    approval_tier: 2
+    cooldown_days: 30
+    known_at: in_trade
+    rationale: "Move stop to entry once open profit reaches this R. Shared by all intraday strategies."
+
+  - id: intraday.trail_ladder_step_r
+    group: operational_threshold
+    kind: parameter
+    scope: {strategy: all, horizon: intraday}
+    type: float
+    domain: {min: 0.1, max: 0.5, step: 0.05}
+    max_change_per_step: 0.1
+    current: {value: 0.2, version: 1, effective_from: 2026-06-15}
+    mutability: agent_proposable
+    approval_tier: 2
+    cooldown_days: 30
+    known_at: in_trade
+    rationale: "Advancing-stop ladder: stop ratchets by this R fraction per step."
+
+  # ===================== Group 7: Execution =====================
+  - id: intraday.stale_order_minutes
+    group: execution
+    kind: parameter
+    scope: {strategy: all, horizon: intraday}
+    type: int
+    domain: {min: 30, max: 240, step: 15}
+    max_change_per_step: 30
+    current: {value: 120, version: 1, effective_from: 2026-06-01}
+    mutability: agent_proposable
+    approval_tier: 2
+    cooldown_days: 20
+    known_at: in_trade
+    rationale: "Cancel an unfilled limit entry after this many minutes."
+
+  # ===================== Group 8: Portfolio / risk =====================
+  - id: circuit.max_daily_loss_pct
+    group: portfolio_risk
+    kind: limit
+    scope: {strategy: all}
+    type: float
+    domain: {min: 1.0, max: 5.0, step: 0.5}
+    max_change_per_step: 0
+    current: {value: 5.0, version: 1, effective_from: 2026-05-01}
+    mutability: operator_only
+    approval_tier: 0
+    cooldown_days: null
+    known_at: in_session
+    rationale: "Circuit breaker: halt new entries beyond this daily loss. Never proposed by an agent."

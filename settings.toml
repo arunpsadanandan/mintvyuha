@@ -1,0 +1,29 @@
+# MintVyuha non-secret settings (committed).
+# Secrets live only in .env (git-ignored): see .env.example.
+
+[llm]
+base_url = "https://openrouter.ai/api/v1"
+model = "minimax/minimax-m3.1-flash"
+temperature = 0.0
+
+[retrieval]
+embedding_model = "all-MiniLM-L6-v2"   # local, CPU, no API cost
+collection = "research_memory"
+k = 4                 # results returned per query
+fetch_k = 12          # candidates fetched before MMR re-ranking
+mmr_lambda = 0.7      # 1.0 = pure relevance, 0.0 = pure diversity (0.6 let a noise record in)
+min_similarity = 0.25 # drop weaker matches (MiniLM: related text ~0.4-0.7, unrelated <0.2)
+
+[paths]
+registry = "data/registry.yaml"
+kb_dir = "data/kb"
+vectordb_dir = "vectordb"          # git-ignored, rebuilt by `python -m mintvyuha.ingest`
+outputs_dir = "outputs"            # git-ignored
+cache_dir = "cache"                # cached LLM responses (git-ignored)
+traces_dir = "outputs/traces"      # one JSONL trace per agent run
+
+[data]
+timezone = "Asia/Kolkata"            # market data is stored in exchange time (IST)
+universe = "NSE_EQ"                  # all EQ-series scripts (~2,350)
+intraday_timeframes = ["1H", "15M", "5M"]
+completeness_threshold = 0.98        # a day is "complete" when >= 98% of symbols have all bars

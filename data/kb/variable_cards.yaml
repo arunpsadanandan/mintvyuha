@@ -1,0 +1,79 @@
+# Collection: variable cards
+# Plain-English meaning of registry variables, written for retrieval.
+# All records are synthetic, prepared for the CP 3.1 demo.
+
+- id: VAR-001
+  type: variable_card
+  variable_id: intraday.entry_start_hour
+  group: time
+  strategy: seiden
+  timeframe: any
+  regime: any
+  date: 2026-10-01
+  status: active
+  evidence_count: 0
+  text: >
+    Entry start hour sets the earliest time a demand or supply zone touch may
+    trigger an intraday entry. Current value 9.25 (09:15) means no gate: entries
+    are allowed from market open. Bounds 9.25 to 11.0 in quarter-hour steps.
+
+- id: VAR-002
+  type: variable_card
+  variable_id: intraday.auto_plan_min_score
+  group: strategy_threshold
+  strategy: seiden
+  timeframe: any
+  regime: any
+  date: 2026-10-01
+  status: active
+  evidence_count: 0
+  text: >
+    Minimum odds-enhancer score (out of 22) for a zone to become an intraday
+    plan. Raising it filters out lower-quality zones but also cuts trade count.
+    It does not change when or how a trade is entered. Current 14, bounds 10 to 22,
+    at most one point per change.
+
+- id: VAR-003
+  type: variable_card
+  variable_id: seiden.max_zone_touches
+  group: strategy_threshold
+  strategy: seiden
+  timeframe: any
+  regime: any
+  date: 2026-10-01
+  status: active
+  evidence_count: 0
+  text: >
+    Maximum prior touches before a zone counts as exhausted. Each touch absorbs
+    resting orders at the level, so fresh zones (zero touches) are the strongest.
+    Current 2, bounds 0 to 3.
+
+- id: VAR-004
+  type: variable_card
+  variable_id: intraday.trail_breakeven_r
+  group: operational_threshold
+  strategy: all
+  timeframe: any
+  regime: any
+  date: 2026-10-01
+  status: active
+  evidence_count: 0
+  text: >
+    Open profit, in multiples of initial risk, at which the stop moves to the
+    entry price. Shared by every intraday strategy, so a change is tier 2.
+    Current 0.3R, bounds 0.2 to 1.5.
+
+- id: VAR-005
+  type: variable_card
+  variable_id: event.results_day_blackout
+  group: sentiment
+  strategy: seiden
+  timeframe: any
+  regime: any
+  date: 2026-10-01
+  status: active
+  evidence_count: 0
+  text: >
+    Proposed new rule: skip zone entries on a stock's quarterly results or board
+    meeting day, when news gaps can sweep through zones regardless of their
+    quality. Not yet implemented; research only (tier 3).
