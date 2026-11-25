@@ -1,6 +1,6 @@
-# Seiden Supply / Demand Strategy — Specification v1.1
+# Seiden Supply / Demand Strategy — Specification v1.2
 
-_23 Nov 2026 · strategy key `seiden_sd` · status: approved for build, not yet implemented_
+_25 Nov 2026 · strategy key `seiden_sd` · status: approved for build; candle and zone detection implemented_
 
 This document is the single source for the strategy engine and for the strategy's entry in the Strategy catalog. Rules are fixed in code; every number in section 11 is a parameter stored in a versioned spec.
 
@@ -43,9 +43,9 @@ A leg candle is bullish when C > O and bearish when C < O. A candle can be neith
 
 A zone is three parts in sequence:
 
-1. **Leg-in:** one leg candle (strict: it must meet the leg rule).
+1. **Leg-in:** one directional candle: ρ ≥ `leg_min_body_ratio` AND R ≥ `leg_in_min_atr_mult` × ATR. It needs the body of a leg candle, but a smaller range is enough.
 2. **Base:** *k* consecutive base candles, with `min_base_candles` ≤ *k* ≤ `max_base_candles` for the timeframe.
-3. **Leg-out:** one leg candle, at bar *i*.
+3. **Leg-out:** one leg candle (the full leg rule of section 3), at bar *i*.
 
 **Breakout check:** the leg-out must close beyond the base — above the highest base high for a bullish leg-out, below the lowest base low for a bearish one.
 
@@ -183,6 +183,7 @@ Defaults, allowed ranges, largest single change, and who may change them (T1 = a
 | `atr_period` | Bars in ATR | 14 | 14 | fixed | — | LOCK |
 | `leg_min_body_ratio` | Leg: body ÷ range | 0.60 | 0.60 | 0.50–0.80 | 0.05 | T1 |
 | `leg_min_atr_mult` | Leg: range ÷ ATR | 1.25 | 1.25 | 1.00–2.00 | 0.10 | T1 |
+| `leg_in_min_atr_mult` | Leg-in only: range ÷ ATR | 0.75 | 0.75 | 0.50–1.25 | 0.05 | T2 |
 | `base_max_body_ratio` | Base: body ÷ range | 0.50 | 0.50 | 0.30–0.60 | 0.05 | T1 |
 | `base_max_atr_mult` | Base: range ÷ ATR | 1.00 | 1.00 | 0.50–1.50 | 0.10 | T1 |
 | `min_base_candles` | Fewest base candles | 1 | 1 | 1–2 | 1 | T2 |
@@ -220,7 +221,7 @@ Every calculation uses only bars that had closed at the time being evaluated:
 ## 14. Decisions (23 Nov 2026)
 
 1. The source specification is the base; gaps are filled with the rules in sections 4, 6, 7 and 10.
-2. Leg-in must be a leg candle.
+2. Leg-in must be a leg candle. _Amended on 25 Nov 2026; see decision 10._
 3. Reward to risk: hard minimum 2.0; 3.0 earns the full score.
 4. ATR excludes the current bar.
 5. The opposing zone for reward to risk may come from the setup or the context timeframe.
@@ -228,3 +229,4 @@ Every calculation uses only bars that had closed at the time being evaluated:
 7. Intraday trades zones on 5M (14 days) and 15M (30 days) with 1H context; swing trades 1D zones with 1W context.
 8. All trades exit by trailing stop and expanding target; no fixed or partial exit.
 9. The rules are strict together and may find few zones. The first build step counts zones on three symbols before anything is built on top; the thresholds in section 11 are the levers.
+10. **25 Nov 2026.** The leg-in needs the body of a leg candle but only `leg_in_min_atr_mult` (0.75) of range; the leg-out rule is unchanged. Reason, measured on 245 stocks, daily bars, 180 days to 20 Nov 2026: the strict rule found 132 zones (0.54 per stock; 60% of stocks had none) and rejected 85% of the base-then-leg-out shapes for lacking a full leg before the base. The amended rule found 335 zones (1.37 per stock; 29% of stocks had none).

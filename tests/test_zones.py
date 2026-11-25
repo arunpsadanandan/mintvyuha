@@ -72,3 +72,14 @@ def test_base_candle_limit():
 
 def test_zone_wider_than_the_limit_is_discarded():
     assert zones_of([DROP, PAUSE, RALLY], SeidenParams(max_zone_width_atr_mult=0.25)) == []
+
+
+def test_a_moderate_leg_in_is_enough_but_the_leg_out_stays_strict():
+    rows = [
+        (100.0, 100.1, 98.1, 98.3),     # bearish, body 85%, range 2.0 = 1.0 ATR: leg-in, not a full leg
+        (98.3, 98.8, 97.9, 98.4),       # base
+        (98.4, 101.6, 98.3, 101.5),     # full bullish leg-out
+    ]
+    (z,) = zones_of(rows)
+    assert (z.kind, z.pattern) == ("demand", "DBR")
+    assert zones_of(rows, SeidenParams(leg_in_min_atr_mult=1.25)) == []   # the old strict rule finds nothing

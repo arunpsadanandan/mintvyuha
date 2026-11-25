@@ -26,10 +26,13 @@ def add_candle_measures(bars: pd.DataFrame, atr_period: int = 14) -> pd.DataFram
 
 
 def classify_candles(bars: pd.DataFrame, params: SeidenParams) -> pd.DataFrame:
-    """Add is_leg, is_base and direction (+1 bullish, -1 bearish, 0 flat). Needs add_candle_measures first."""
+    """Add is_leg, is_leg_in, is_base and direction (+1 bullish, -1 bearish, 0 flat). Needs add_candle_measures first."""
     out = bars.copy()
     out["is_leg"] = (out["body_ratio"] >= params.leg_min_body_ratio) & (
         out["range"] >= params.leg_min_atr_mult * out["atr"]
+    )
+    out["is_leg_in"] = (out["body_ratio"] >= params.leg_min_body_ratio) & (
+        out["range"] >= params.leg_in_min_atr_mult * out["atr"]
     )
     out["is_base"] = (
         (out["body_ratio"] <= params.base_max_body_ratio)

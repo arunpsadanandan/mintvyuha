@@ -7,6 +7,7 @@ class SeidenParams:
     atr_period: int = 14
     leg_min_body_ratio: float = 0.60    # leg: body is at least this share of the range
     leg_min_atr_mult: float = 1.25      # leg: range is at least this many ATRs
+    leg_in_min_atr_mult: float = 0.75   # leg-in only: a smaller range is enough
     base_max_body_ratio: float = 0.50   # base: body is at most this share of the range
     base_max_atr_mult: float = 1.00     # base: range is at most this many ATRs
     min_base_candles: int = 1

@@ -27,6 +27,7 @@ def detect_zones(bars: pd.DataFrame, params: SeidenParams) -> list[Zone]:
     """Find every zone in the classified bars of ONE stock on ONE timeframe, oldest first."""
     o, h, l, c = (bars[x].to_numpy() for x in ("open", "high", "low", "close"))
     is_leg, is_base = bars["is_leg"].to_numpy(), bars["is_base"].to_numpy()
+    is_leg_in = bars["is_leg_in"].to_numpy()
     direction, atr = bars["direction"].to_numpy(), bars["atr"].to_numpy()
     ts = bars["ts"].to_numpy() if "ts" in bars else bars.index.to_numpy()
 
@@ -38,7 +39,7 @@ def detect_zones(bars: pd.DataFrame, params: SeidenParams) -> list[Zone]:
         while j >= 0 and is_base[j]:            # 2. walk back over the base candles
             j -= 1
         k = i - 1 - j                           #    k = how many base candles
-        if j < 0 or not is_leg[j]:              # 3. the bar before the base must be a leg (leg-in)
+        if j < 0 or not is_leg_in[j]:           # 3. the bar before the base must be a leg-in
             continue
         if not params.min_base_candles <= k <= params.max_base_candles:
             continue
