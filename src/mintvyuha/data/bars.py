@@ -1,0 +1,47 @@
+"""Read candles for one stock, and build weekly candles from daily ones."""
+import pandas as pd
+
+IST = "Asia/Kolkata"
+
+TABLES = {"1D": "market.bars_1d", "1H": "market.bars_1h", "15M": "market.bars_15m", "5M": "market.bars_5m"}
+
+# How long after its start time a bar is finished. A daily bar starts at 00:00 and closes at 15:30.
+BAR_LENGTH = {
+    "1D": pd.Timedelta(hours=15, minutes=30),
+    "1H": pd.Timedelta(hours=1),
+    "15M": pd.Timedelta(minutes=15),
+    "5M": pd.Timedelta(minutes=5),
+}
+
+
+def load_bars(conn, symbol: str, timeframe: str, as_of: pd.Timestamp, lookback_days: int) -> pd.DataFrame:
+    """Bars of one stock that had CLOSED by `as_of`, oldest first. Nothing later is ever returned."""
+    latest_start = as_of - BAR_LENGTH[timeframe]
+    earliest_start = as_of - pd.Timedelta(days=lookback_days)
+    sql = f"""
+        SELECT ts, open::float8 AS open, high::float8 AS high, low::float8 AS low,
+               close::float8 AS close, volume
+        FROM {TABLES[timeframe]}
+        WHERE symbol = %s AND ts >= %s AND ts <= %s
+        ORDER BY ts
+    """
+    with conn.cursor() as cur:
+        cur.execute(sql, (symbol, earliest_start, latest_start))
+        rows = cur.fetchall()
+    bars = pd.DataFrame(rows, columns=["ts", "open", "high", "low", "close", "volume"])
+    bars["ts"] = pd.to_datetime(bars["ts"], utc=True).dt.tz_convert(IST)
+    return bars
+
+
+def weekly_from_daily(daily: pd.DataFrame, as_of: pd.Timestamp) -> pd.DataFrame:
+    """Weekly bars from daily bars. Only weeks that had finished by `as_of` (Friday 15:30) are returned."""
+    week_start = (daily["ts"] - pd.to_timedelta(daily["ts"].dt.day_of_week, unit="D")).dt.normalize()
+    weekly = (
+        daily.groupby(week_start)
+        .agg(open=("open", "first"), high=("high", "max"), low=("low", "min"),
+             close=("close", "last"), volume=("volume", "sum"))
+        .rename_axis("ts")
+        .reset_index()
+    )
+    week_close = weekly["ts"] + pd.Timedelta(days=4, hours=15, minutes=30)
+    return weekly[week_close <= as_of].reset_index(drop=True)

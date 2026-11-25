@@ -7,7 +7,7 @@ import importlib
 import pytest
 import yaml
 
-LAYERS = ["data", "tools", "agents", "graph", "eval"]
+LAYERS = ["data", "engine", "tools", "agents", "graph", "eval"]
 
 
 @pytest.mark.parametrize("layer", LAYERS)
