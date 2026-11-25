@@ -16,6 +16,7 @@ def connect() -> psycopg.Connection:
     return psycopg.connect(
         host=db["host"], port=db["port"], dbname=db["name"], user=db["user"],
         password=os.environ.get("POSTGRES_PASSWORD", LOCAL_DEFAULT_PASSWORD),
+        connect_timeout=3,   # seconds; fail fast when no database answers
     )
 
 

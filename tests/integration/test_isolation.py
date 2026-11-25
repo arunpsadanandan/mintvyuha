@@ -10,6 +10,19 @@ from mintvyuha.data.db import connect, user_session
 NAMES = ("t_iso_alice", "t_iso_bob", "t_iso_reviewer", "t_iso_expired")
 
 
+def _database_is_ready() -> bool:
+    try:
+        with connect() as conn:
+            conn.execute("SELECT 1 FROM app.users LIMIT 1")
+        return True
+    except psycopg.Error:
+        return False
+
+
+# Checked once. Without a database every test in this file is skipped at no cost.
+pytestmark = pytest.mark.skipif(not _database_is_ready(), reason="database with the user tables is not reachable")
+
+
 def _drop_test_users(conn):
     conn.execute("DELETE FROM app.users WHERE username = ANY(%s)", (list(NAMES),))
 
@@ -17,12 +30,7 @@ def _drop_test_users(conn):
 @pytest.fixture(scope="module")
 def ids():
     """Create four throw-away users and one account pair for alice; remove everything afterwards."""
-    try:
-        conn = connect()
-        conn.execute("SELECT 1 FROM app.users LIMIT 1")
-    except psycopg.Error:
-        pytest.skip("database with the user tables is not reachable")
-    with conn:
+    with connect() as conn:
         _drop_test_users(conn)
         out = {}
         for name, role in zip(NAMES, ("trader", "trader", "reviewer_ro", "reviewer_ro")):
@@ -93,12 +101,7 @@ def test_reviewer_with_an_expired_grant_sees_nothing(ids):
 
 
 def test_no_acting_user_sees_nothing():
-    try:
-        conn = connect()
-        conn.execute("SELECT 1 FROM app.users LIMIT 1")
-    except psycopg.Error:
-        pytest.skip("database with the user tables is not reachable")
-    with conn, conn.transaction():
+    with connect() as conn, conn.transaction():
         conn.execute("SET LOCAL ROLE mv_app")          # under the rules, but nobody is acting
         assert count(conn, "usr.account_pairs") == 0
 
