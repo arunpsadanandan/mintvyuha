@@ -59,3 +59,55 @@ def load_for_needs(conn, symbol: str, needs: dict[str, int], as_of) -> dict[str,
         else:
             out[timeframe] = load_bars(conn, symbol, timeframe, as_of, days)
     return out
+
+
+def slice_as_of(bars: pd.DataFrame, timeframe: str, as_of: pd.Timestamp, lookback_days: int) -> pd.DataFrame:
+    """The same rule as load_bars, applied to bars already in memory: closed by `as_of`, no older than the lookback."""
+    ts = bars["ts"]
+    keep = (ts <= as_of - BAR_LENGTH[timeframe]) & (ts >= as_of - pd.Timedelta(days=lookback_days))
+    return bars[keep].reset_index(drop=True)
+
+
+def load_daily_range(conn, start: pd.Timestamp, end: pd.Timestamp) -> dict[str, pd.DataFrame]:
+    """Daily bars of every stock between two times, in one query: {symbol: bars}. Used by backtests."""
+    sql = """
+        SELECT symbol, ts, open::float8, high::float8, low::float8, close::float8, volume
+        FROM market.bars_1d WHERE ts >= %s AND ts <= %s ORDER BY symbol, ts
+    """
+    with conn.cursor() as cur:
+        cur.execute(sql, (start, end))
+        rows = cur.fetchall()
+    frame = pd.DataFrame(rows, columns=["symbol", "ts", "open", "high", "low", "close", "volume"])
+    frame["ts"] = pd.to_datetime(frame["ts"], utc=True).dt.tz_convert(IST)
+    return {sym: g.drop(columns="symbol").reset_index(drop=True) for sym, g in frame.groupby("symbol", sort=True)}
+
+
+def load_session(conn, timeframe: str, session, symbols: list[str]) -> dict[str, pd.DataFrame]:
+    """One session's intraday bars for a list of stocks: {symbol: bars}. Used by the price monitor."""
+    if not symbols:
+        return {}
+    day = pd.Timestamp(session).tz_localize(IST)
+    sql = f"""
+        SELECT symbol, ts, open::float8, high::float8, low::float8, close::float8, volume
+        FROM {TABLES[timeframe]}
+        WHERE symbol = ANY(%s) AND ts >= %s AND ts < %s ORDER BY symbol, ts
+    """
+    with conn.cursor() as cur:
+        cur.execute(sql, (list(symbols), day, day + pd.Timedelta(days=1)))
+        rows = cur.fetchall()
+    frame = pd.DataFrame(rows, columns=["symbol", "ts", "open", "high", "low", "close", "volume"])
+    frame["ts"] = pd.to_datetime(frame["ts"], utc=True).dt.tz_convert(IST)
+    return {sym: g.drop(columns="symbol").reset_index(drop=True) for sym, g in frame.groupby("symbol", sort=True)}
+
+
+def trading_days(conn, start, end) -> list:
+    """Dates that have daily bars, oldest first."""
+    sql = """
+        SELECT DISTINCT (ts AT TIME ZONE 'Asia/Kolkata')::date FROM market.bars_1d
+        WHERE ts >= %s AND ts < %s ORDER BY 1
+    """
+    lo = pd.Timestamp(start).tz_localize(IST)
+    hi = pd.Timestamp(end).tz_localize(IST) + pd.Timedelta(days=1)
+    with conn.cursor() as cur:
+        cur.execute(sql, (lo, hi))
+        return [r[0] for r in cur.fetchall()]

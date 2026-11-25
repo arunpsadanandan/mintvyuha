@@ -13,21 +13,20 @@ def setup(symbol, entry=100.0, stop=98.0, score=8.0, direction="long", keys=(1.0
 
 
 def plan_for(setups, **kw):
-    kw.setdefault("cash_available", SWING.capital)
     return build_plans(setups, kw.pop("settings", SWING), **kw)
 
 
 def test_quantity_is_capital_risk_divided_by_1r():
     (p,), _ = plan_for([setup("A")])                      # risk 1% of 10,00,000 = 10,000; 1R = 2.00
     assert p.risk_per_share == pytest.approx(2.0)
-    # by risk: 10,000 / 2 = 5,000 shares, but that is 5,00,000 of stock; the 20% position cap allows 2,000
-    assert p.qty == 2000
+    # by risk: 10,000 / 2 = 5,000 shares, but that is 5,00,000 of stock; the 10% position cap allows 1,000
+    assert p.qty == 1000
     assert p.target == pytest.approx(104.0)               # entry + 2R
 
 
 def test_risk_limit_applies_when_the_stop_is_wide():
-    (p,), _ = plan_for([setup("A", entry=100.0, stop=90.0)])
-    assert p.qty == 1000                                   # 10,000 / 10
+    (p,), _ = plan_for([setup("A", entry=100.0, stop=80.0)])
+    assert p.qty == 500                                    # 10,000 / 20
 
 
 def test_short_target_is_below_entry():
@@ -55,22 +54,17 @@ def test_one_plan_per_symbol_and_none_for_a_symbol_already_held():
     assert funnel["one per symbol"] == 1
 
 
-def test_limits_stop_the_plan_list():
-    many = [setup(f"S{i}", score=9 - i * 0.1) for i in range(8)]
-    plans, funnel = plan_for(many)
-    assert len(plans) == SWING.max_new_plans == 5          # daily plan limit
-    plans, _ = plan_for(many, open_count=8)
-    assert len(plans) == 2                                 # only 2 of 10 position slots are free
-    plans, funnel = plan_for(many, cash_available=450_000)
-    assert len(plans) == 2                                 # each plan needs 2,00,000 of cash
-    assert ("S2", "not enough cash") in funnel["dropped"]
+def test_the_watch_list_is_not_cut_by_cash_or_position_limits():
+    many = [setup(f"S{i}", score=9 - i * 0.1) for i in range(30)]
+    plans, _ = plan_for(many)
+    assert len(plans) == 30                                # limits are applied later, by the gate
 
 
 def test_funnel_counts_every_step():
     _, funnel = plan_for([setup("A"), setup("A"), setup("B", stop=102.0, direction="short"),
                           setup("C", score=5)], settings=settings_from("swing", {"min_score": 7}))
-    assert {k: funnel[k] for k in ("setups", "direction", "score", "one per symbol", "sized", "planned")} == \
-        {"setups": 4, "direction": 3, "score": 2, "one per symbol": 1, "sized": 1, "planned": 1}
+    assert {k: funnel[k] for k in ("setups", "direction", "score", "one per symbol", "planned")} == \
+        {"setups": 4, "direction": 3, "score": 2, "one per symbol": 1, "planned": 1}
 
 
 def test_universe_filter_and_tick_rounding():

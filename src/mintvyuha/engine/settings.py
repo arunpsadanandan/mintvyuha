@@ -9,9 +9,9 @@ class HorizonSettings:
     # capital and risk (PLN-031 to PLN-037)
     capital: float = 1_000_000.0            # paper capital, in rupees
     risk_per_trade_pct: float = 1.0         # share of capital risked between entry and stop
-    max_position_pct: float = 20.0          # largest position, as a share of capital
+    max_position_pct: float = 10.0          # largest position, as a share of capital
     max_open_positions: int = 10
-    max_new_plans: int = 5                  # most new plans per session
+    max_new_entries: int = 5                # most new positions opened per session
     drawdown_stop_pct: float = 10.0         # no new entries once equity is this far below capital
     # universe (PLN-013 to PLN-015)
     min_price: float = 50.0

@@ -1,4 +1,6 @@
 """Exit management and paper fills (FSD EXE-002, EXE-004, EXE-012, EXE-019, EXE-030 to EXE-037)."""
+from dataclasses import replace
+
 import pytest
 
 from mintvyuha.engine import broker
@@ -31,7 +33,7 @@ def test_ladder_moves_to_breakeven_then_one_step_at_a_time():
 
 
 def test_ladder_stop_keeps_its_minimum_distance_from_price():
-    tight = INTRADAY.__class__(**{**INTRADAY.__dict__, "min_distance_r": 1.0})
+    tight = replace(INTRADAY, min_distance_r=1.0)
     # 1.5R profit would allow 4 steps (100 + 1.6), but the stop must stay 1R (2.0) below the price of 103
     assert ladder_trail("long", 100.0, 100.0, 2.0, price=103.0, s=tight) == pytest.approx(101.0)
 

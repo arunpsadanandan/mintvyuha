@@ -41,11 +41,13 @@ def round_to_tick(price: float, tick: float) -> float:
     return round(round(price / tick) * tick, 2)
 
 
-def build_plans(setups: list[Setup], s: HorizonSettings, *, cash_available: float,
-                open_symbols: frozenset[str] = frozenset(), open_count: int = 0) -> tuple[list[Plan], dict]:
-    """Filter, rank, size and apply limits (PLN-053 to PLN-059).
+def build_plans(setups: list[Setup], s: HorizonSettings,
+                open_symbols: frozenset[str] = frozenset()) -> tuple[list[Plan], dict]:
+    """Filter, rank and size (PLN-053 to PLN-056): the result is the session's ranked watch-list.
 
-    Returns the plans and a funnel: how many setups survived each step, and why each other one was dropped.
+    Cash, position and entry limits are NOT applied here. They are checked by the gate at the moment
+    an order is about to be placed (engine/gate.py), so capital is never reserved for a plan that
+    may not trigger. Also returns a funnel: how many setups survived each step, and why others dropped.
     """
     funnel = {"setups": len(setups)}
     dropped: list[tuple[str, str]] = []
@@ -75,7 +77,7 @@ def build_plans(setups: list[Setup], s: HorizonSettings, *, cash_available: floa
     items = keep(items, first_for_symbol, "symbol already planned or held", "one per symbol")
 
     # 4. size each one (PLN-055, PLN-056)
-    sized = []
+    plans = []
     for x in items:
         entry, stop = round_to_tick(x.entry, s.tick_size), round_to_tick(x.stop, s.tick_size)
         risk = abs(entry - stop)
@@ -90,22 +92,8 @@ def build_plans(setups: list[Setup], s: HorizonSettings, *, cash_available: floa
             continue
         sign = 1 if x.direction == "long" else -1
         target = round_to_tick(entry + sign * s.target_r * risk, s.tick_size)
-        sized.append((x, entry, stop, target, qty, risk))
-    funnel["sized"] = len(sized)
-
-    # 5. quota: walk down the ranking until a limit is reached (PLN-057)
-    plans, cash = [], cash_available
-    for x, entry, stop, target, qty, risk in sized:
-        if len(plans) >= s.max_new_plans:
-            dropped.append((x.symbol, "daily plan limit reached"))
-        elif open_count + len(plans) >= s.max_open_positions:
-            dropped.append((x.symbol, "open position limit reached"))
-        elif qty * entry > cash:
-            dropped.append((x.symbol, "not enough cash"))
-        else:
-            cash -= qty * entry
-            plans.append(Plan(x.symbol, x.strategy_key, x.horizon, x.timeframe, x.direction,
-                              entry, stop, target, qty, risk, x.score, len(plans) + 1, x))
+        plans.append(Plan(x.symbol, x.strategy_key, x.horizon, x.timeframe, x.direction,
+                          entry, stop, target, qty, risk, x.score, len(plans) + 1, x))
     funnel["planned"] = len(plans)
     funnel["dropped"] = dropped
     return plans, funnel

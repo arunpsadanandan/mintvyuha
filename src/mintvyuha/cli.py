@@ -1,0 +1,98 @@
+"""Command line (FSD CFG-009, RPL-014).  Run:  python -m mintvyuha.cli <command> ...
+
+  catalog-publish KEY                      admin: put a registered strategy in the catalog
+  backtest --user U --from D --to D        run a backtest in that user's space and store it
+  runs --user U                            list that user's stored runs
+"""
+import argparse
+import json
+from dataclasses import asdict
+from datetime import datetime, timezone
+
+from mintvyuha.data import store
+from mintvyuha.data.db import connect, user_session
+from mintvyuha.engine.backtest import run_backtest
+from mintvyuha.engine.settings import DEFAULTS, settings_from
+from mintvyuha.strategies import registry
+from mintvyuha.strategies.base import resolve_params
+
+
+def cmd_catalog_publish(args) -> None:
+    strategy = registry.get(args.key)
+    with connect() as conn:
+        store.publish_strategy(conn, strategy)
+    print(f"published {strategy.key} (rule version {strategy.rule_version})")
+
+
+def cmd_backtest(args) -> None:
+    strategy = registry.get(args.strategy) if args.strategy else registry.get(registry.keys()[0])
+    started = datetime.now(timezone.utc)
+    with connect() as conn:
+        user_id = store.user_id_for(conn, args.user)
+
+    # the user's own versions decide the values; first use copies the defaults in
+    with user_session(user_id) as c:
+        sv_id, param_values = store.active_strategy_version(
+            c, user_id, strategy.key, args.horizon, resolve_params(strategy, args.horizon))
+        hv_id, setting_values = store.active_horizon_version(
+            c, user_id, args.horizon, {k: v for k, v in asdict(DEFAULTS[args.horizon]).items() if k != "horizon"})
+        settings = settings_from(args.horizon, setting_values)
+        account_id = store.paper_account(c, user_id, args.horizon, settings.capital)
+    params = resolve_params(strategy, args.horizon, param_values)
+
+    with connect() as conn:                                   # market data is shared: system connection
+        sim, extra = run_backtest(conn, strategy.key, args.horizon, settings, params,
+                                  args.date_from, args.date_to, workers=args.workers)
+
+    with user_session(user_id) as c:                          # results go into the user's own space
+        run_id = store.save_run(c, user_id, kind="backtest", horizon=args.horizon, strategy_key=strategy.key,
+                                strategy_version_id=sv_id, horizon_version_id=hv_id, account_id=account_id,
+                                date_from=args.date_from, date_to=args.date_to, started_at=started,
+                                sim=sim, extra=extra)
+    print(f"\nrun {run_id} saved for {args.user}")
+    print(json.dumps(sim.summary(), indent=2))
+
+
+def cmd_runs(args) -> None:
+    with connect() as conn:
+        user_id = store.user_id_for(conn, args.user)
+    with user_session(user_id) as c:
+        rows = c.execute(
+            "SELECT run_id, kind, horizon, strategy_key, date_from, date_to, summary->>'trades_closed', "
+            "summary->>'win_rate_pct', summary->>'average_r', summary->>'net_pnl' "
+            "FROM usr.runs ORDER BY run_id").fetchall()
+    print("run  kind      horizon  strategy      from        to          trades  win%   avgR   net P&L")
+    for r in rows:
+        print(f"{r[0]:<4} {r[1]:<9} {r[2]:<8} {r[3]:<13} {r[4]}  {r[5]}  {r[6] or '-':>6}  {r[7] or '-':>5}  "
+              f"{r[8] or '-':>5}  {r[9] or '-':>9}")
+
+
+def main(argv: list[str] | None = None) -> None:
+    registry.load_plugins()
+    parser = argparse.ArgumentParser(prog="mintvyuha", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("catalog-publish", help="admin: publish a registered strategy")
+    p.add_argument("key")
+    p.set_defaults(func=cmd_catalog_publish)
+
+    p = sub.add_parser("backtest", help="run a backtest in a user's space")
+    p.add_argument("--user", required=True)
+    p.add_argument("--horizon", default="swing", choices=["swing"])
+    p.add_argument("--from", dest="date_from", required=True, help="first session, YYYY-MM-DD")
+    p.add_argument("--to", dest="date_to", required=True, help="last session, YYYY-MM-DD")
+    p.add_argument("--strategy", help="strategy key; default: the only registered one")
+    p.add_argument("--workers", type=int, default=4)
+    p.set_defaults(func=cmd_backtest)
+
+    p = sub.add_parser("runs", help="list a user's stored runs")
+    p.add_argument("--user", required=True)
+    p.set_defaults(func=cmd_runs)
+
+    args = parser.parse_args(argv)
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
