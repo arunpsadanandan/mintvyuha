@@ -45,3 +45,17 @@ def weekly_from_daily(daily: pd.DataFrame, as_of: pd.Timestamp) -> pd.DataFrame:
     )
     week_close = weekly["ts"] + pd.Timedelta(days=4, hours=15, minutes=30)
     return weekly[week_close <= as_of].reset_index(drop=True)
+
+
+def load_for_needs(conn, symbol: str, needs: dict[str, int], as_of) -> dict[str, pd.DataFrame]:
+    """Closed bars for several timeframes at once: {timeframe: lookback_days} -> {timeframe: bars}.
+
+    "1W" is not stored: it is built from completed daily bars.
+    """
+    out = {}
+    for timeframe, days in needs.items():
+        if timeframe == "1W":
+            out[timeframe] = weekly_from_daily(load_bars(conn, symbol, "1D", as_of, days), as_of)
+        else:
+            out[timeframe] = load_bars(conn, symbol, timeframe, as_of, days)
+    return out
