@@ -9,7 +9,7 @@ dependencies = [
     "python-dotenv>=1.0",
     "pyyaml>=6.0",
     "pydantic>=2.7",
-    "numpy>=1.26,<2",          # TEMPORARY: the server CPU lacks x86-64-v2; remove the upper bound once the host fixes it
+    "numpy>=1.26",
     "pandas>=2.2",
     "psycopg[binary]>=3.2",    # PostgreSQL driver
 ]
