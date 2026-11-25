@@ -1,1 +1,1 @@
-"""Engine layer: the deterministic strategy code (candles, zones, scoring, plans, exits). No LLM calls."""
+"""Engine layer: deterministic framework code shared by every strategy (bar measures, planning, paper broker, exits). No LLM calls and no strategy rules."""

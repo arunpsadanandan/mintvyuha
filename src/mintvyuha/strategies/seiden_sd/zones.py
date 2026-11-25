@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from mintvyuha.engine.params import SeidenParams
+from mintvyuha.strategies.seiden_sd.params import SeidenParams
 
 # (leg-in direction, leg-out direction) -> pattern name
 PATTERNS = {(-1, 1): "DBR", (1, 1): "RBR", (1, -1): "RBD", (-1, -1): "DBD"}

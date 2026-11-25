@@ -12,6 +12,7 @@ Work on ONE build-plan step at a time.
 
 ## Architecture
 - Layers in `src/mintvyuha/`: `data/` -> `engine/` -> `tools/` -> `agents/` -> `graph/` -> `eval/`. A layer may only import from layers before it.
+- `strategies/<key>/` holds one plug-in strategy each. A strategy may import shared helpers from `engine/`; no file outside `strategies/<key>/` may name that key. A test enforces this.
 - Principle: the LLM proposes, deterministic code enforces. Rules, limits and data checks are code, not prompts.
 - All paths and parameters come from `settings.toml` via `mintvyuha.config`. Secrets only in `.env`.
 - User-space isolation: every user-owned table carries `user_id` and is protected by PostgreSQL row-level security. Market data and system settings are shared.

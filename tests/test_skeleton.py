@@ -3,11 +3,13 @@
 Run:  uv run pytest
 """
 import importlib
+from pathlib import Path
 
 import pytest
 import yaml
 
-LAYERS = ["data", "engine", "tools", "agents", "graph", "eval"]
+LAYERS = ["data", "engine", "strategies", "tools", "agents", "graph", "eval"]
+SRC = Path(__file__).resolve().parents[1] / "src" / "mintvyuha"
 
 
 @pytest.mark.parametrize("layer", LAYERS)
@@ -34,3 +36,17 @@ def test_registry_is_valid():
         assert v["approval_tier"] in {0, 1, 2, 3}
         if v["mutability"] == "operator_only":
             assert v["approval_tier"] == 0, f"{v['id']}: operator-only must be tier 0"
+
+
+def test_framework_never_names_a_specific_strategy():
+    """FSD STF-003: only code inside strategies/<key>/ may mention that strategy's key."""
+    keys = [p.name for p in (SRC / "strategies").iterdir() if p.is_dir() and not p.name.startswith("_")]
+    assert keys, "no strategy packages found"
+    offenders = []
+    for f in SRC.rglob("*.py"):
+        rel = f.relative_to(SRC)
+        text = f.read_text(encoding="utf-8")
+        for key in keys:
+            if rel.parts[:2] != ("strategies", key) and key in text:
+                offenders.append(f"{rel} mentions {key}")
+    assert offenders == []

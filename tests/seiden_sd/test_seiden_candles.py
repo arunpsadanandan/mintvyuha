@@ -1,8 +1,9 @@
 """Candle measurements and classification (spec section 3)."""
 import pandas as pd
 
-from mintvyuha.engine.candles import add_candle_measures, classify_candles
-from mintvyuha.engine.params import SeidenParams
+from mintvyuha.engine.candles import add_candle_measures
+from mintvyuha.strategies.seiden_sd.candles import classify_candles
+from mintvyuha.strategies.seiden_sd.params import SeidenParams
 
 
 def make_bars(rows):

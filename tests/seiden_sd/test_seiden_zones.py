@@ -2,9 +2,10 @@
 import pandas as pd
 import pytest
 
-from mintvyuha.engine.candles import add_candle_measures, classify_candles
-from mintvyuha.engine.params import SeidenParams, params_for
-from mintvyuha.engine.zones import detect_zones
+from mintvyuha.engine.candles import add_candle_measures
+from mintvyuha.strategies.seiden_sd.candles import classify_candles
+from mintvyuha.strategies.seiden_sd.params import SeidenParams, params_for
+from mintvyuha.strategies.seiden_sd.zones import detect_zones
 
 # 14 quiet bars (true range 2 each) so the bars after them have an ATR of about 2.
 QUIET = [(100.0, 101.0, 99.0, 100.0)] * 14
