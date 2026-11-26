@@ -5,6 +5,34 @@
 base_url = "https://openrouter.ai/api/v1"
 model = "minimax/minimax-m3.1-flash"
 temperature = 0.0
+timeout_seconds = 40
+
+[llm.provider]            # OpenRouter provider routing (FSD LLM-003)
+data_collection = "deny"  # only providers that do not collect prompts
+ignore = ["gmicloud"]
+
+[llm_budget]              # US dollars (FSD LLM-004). A user may set lower caps of their own.
+month_all_users = 12.0
+day_per_user = 1.0
+
+[agents]
+max_llm_calls = 12        # per run (FSD AGT-007); reaching a limit ends the run in Hold
+max_seconds = 90
+clio_max_steps = 4        # Thought / Action / Observation rounds
+cooldown_days = 7         # days after a parameter change before the next review
+window_sessions = 30      # the scorecard looks back this many sessions
+min_trades = 20           # closed trades needed in the window before anything is judged
+min_sessions = 10         # sessions of trading needed before anything is judged
+min_slice_trades = 10     # a slice with fewer trades is never flagged
+band_low_r = -0.10        # expectancy band, in R; a slice outside it gets a drift flag
+band_high_r = 0.30
+data_fault_ratio = 0.30   # a trade entered this far from that day's close is treated as a data fault
+
+[agents.regime]           # rules on the equal-weight index of all stocks (FSD AGT-040, AGT-041)
+crash_day_pct = -3.0      # one day this bad, or ...
+crash_5d_pct = -7.0       # ... five days this bad, in the last five sessions = crash window
+high_vol_ratio = 1.5      # 10-day volatility this many times the 60-day = high volatility
+trend_20d_pct = 3.0       # 20-day move needed, with the averages in order, to call a trend
 
 [retrieval]
 embedding_model = "all-MiniLM-L6-v2"   # local, CPU, no API cost

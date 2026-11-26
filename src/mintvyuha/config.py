@@ -19,6 +19,8 @@ OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
 
 LLM = SETTINGS["llm"]
 RETRIEVAL = SETTINGS["retrieval"]
+AGENTS = SETTINGS["agents"]
+LLM_BUDGET = SETTINGS["llm_budget"]
 PATHS = {name: ROOT / rel for name, rel in SETTINGS["paths"].items()}
 
 

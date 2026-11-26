@@ -1,7 +1,8 @@
-"""The read-only tools (FSD TOL-002, 003, 004, 006, 007, 009). Importing this module registers them.
+"""The agent tools (FSD TOL-002 to TOL-007, TOL-009). Importing this module registers them.
 
 Every function gets `ctx` (who is acting and the run's clock), `c` (a database session that can only see
-the acting user's rows) and `a` (the checked arguments). None of them writes anything.
+the acting user's rows) and `a` (the checked arguments). Only `scorecards_write` stores anything, and
+none of them can place, cancel or size an order.
 """
 from __future__ import annotations
 
@@ -12,7 +13,8 @@ import pandas as pd
 from pydantic import BaseModel, Field
 
 from mintvyuha.data import memory
-from mintvyuha.data.bars import IST, load_for_needs
+from mintvyuha.config import AGENTS
+from mintvyuha.data.bars import BAR_LENGTH, IST, load_for_needs
 from mintvyuha.engine.settings import settings_from
 from mintvyuha.engine.variables import build_registry, proposable
 from mintvyuha.strategies import registry as strategy_registry
@@ -82,11 +84,12 @@ class JournalArgs(BaseModel):
     date_from: str | None = Field(None, description="first entry date, YYYY-MM-DD")
     date_to: str | None = Field(None, description="last entry date, YYYY-MM-DD")
     with_snapshot: bool = Field(False, description="include each trade's decision snapshot (the setup and its reasons)")
-    limit: int = Field(50, ge=1, le=200)
+    limit: int = Field(50, ge=1, le=500)
 
 
 JOURNAL_SQL = """
     SELECT p.position_id, pl.strategy_key, p.symbol, p.direction, p.qty, pl.session AS plan_session,
+           COALESCE(pl.snapshot->'setup'->>'timeframe', 'any') AS timeframe,
            pl.score::float8 AS score, p.entry_price::float8 AS entry_price, p.entry_ts,
            p.initial_stop::float8 AS initial_stop, p.risk_per_share::float8 AS risk_per_share,
            p.exit_price::float8 AS exit_price, p.exit_ts, p.exit_reason, p.sessions_held,
@@ -100,6 +103,12 @@ JOURNAL_SQL = """
       AND (%(date_to)s::date IS NULL OR (p.entry_ts AT TIME ZONE 'Asia/Kolkata')::date <= %(date_to)s::date)
     ORDER BY p.entry_ts DESC, p.position_id DESC
 """
+
+
+def time_window(entry_ts: pd.Timestamp) -> str:
+    """The part of the session a trade was entered in: open (to 10:30), mid (to 14:00) or late."""
+    minutes = entry_ts.hour * 60 + entry_ts.minute
+    return "open" if minutes < 630 else "mid" if minutes < 840 else "late"
 
 
 @tool("trade_journal", "The acting user's trades in the run under review, newest first, with a summary.",
@@ -117,6 +126,7 @@ def trade_journal(ctx: ToolContext, c, a: JournalArgs) -> dict:
         if t["exit_ts"] is not None and t["exit_ts"] > ctx.as_of:      # closed later than the clock: still open then
             t.update(exit_price=None, exit_ts=None, exit_reason=None, pnl=None, pnl_r=None)
         t["status"] = "open" if t["exit_ts"] is None else "closed"
+        t["time_window"] = time_window(t["entry_ts"])
         if not a.with_snapshot:
             del t["snapshot"]
         if a.exit_reason is None or t["exit_reason"] == a.exit_reason:
@@ -215,3 +225,105 @@ def risk_quota_check(ctx: ToolContext, c, a: NoArgs) -> dict:
                        "account_stop_pct": s.account_stop_pct},
             "open_positions": open_now, "open_slots_left": max(0, s.max_open_positions - open_now),
             "frozen": frozen}
+
+
+# ----------------------------------------------------------------------------- market index (for the regime rules)
+class IndexArgs(BaseModel):
+    days: int = Field(90, ge=30, le=400, description="calendar days back from the run's clock")
+
+
+@tool("market_index", "Equal-weight index of all stocks: each day's median move and the index level, as of the clock.",
+      IndexArgs, agents=("argus",))
+def market_index(ctx: ToolContext, c, a: IndexArgs) -> dict:
+    rows = c.execute(
+        """
+        WITH moves AS (
+            SELECT (ts AT TIME ZONE 'Asia/Kolkata')::date AS day,
+                   close / lag(close) OVER (PARTITION BY symbol ORDER BY ts) - 1 AS move
+            FROM market.bars_1d WHERE ts >= %s AND ts <= %s)
+        SELECT day, (percentile_cont(0.5) WITHIN GROUP (ORDER BY move))::float8, count(*)
+        FROM moves WHERE move IS NOT NULL GROUP BY day ORDER BY day
+        """, (ctx.as_of - pd.Timedelta(days=a.days), ctx.as_of - BAR_LENGTH["1D"])).fetchall()
+    if len(rows) < 2:
+        raise ToolError("no_data", f"no daily bars in the {a.days} days up to {ctx.as_of}")
+    level, days = 100.0, []
+    for day, move, stocks in rows[1:]:                    # the first day only has moves for stocks listed mid-window
+        level *= 1 + move
+        days.append({"day": day, "move_pct": round(move * 100, 3), "level": round(level, 3), "stocks": stocks})
+    return {"as_of": ctx.as_of, "days": days}
+
+
+# ----------------------------------------------------------------------------- data faults (AGT-053)
+@tool("data_fault_check", "Trades in the run whose entry price is far from that day's close: a data fault, not a loss.",
+      NoArgs, agents=("clio",))
+def data_fault_check(ctx: ToolContext, c, a: NoArgs) -> dict:
+    limit = AGENTS["data_fault_ratio"]
+    rows = c.execute(
+        """
+        SELECT p.position_id, p.symbol, p.entry_price::float8, d.close::float8
+        FROM usr.positions p JOIN market.bars_1d d
+          ON d.symbol = p.symbol
+         AND (d.ts AT TIME ZONE 'Asia/Kolkata')::date = (p.entry_ts AT TIME ZONE 'Asia/Kolkata')::date
+        WHERE p.user_id = %s AND p.run_id IS NOT DISTINCT FROM %s AND p.entry_ts <= %s
+          AND abs(d.close / p.entry_price - 1) > %s
+        ORDER BY p.position_id
+        """, (ctx.user_id, ctx.source_run_id, ctx.as_of, limit)).fetchall()
+    return {"rule": f"entry price more than {limit:.0%} away from that day's close",
+            "trades": [{"position_id": i, "symbol": s, "entry_price": e, "daily_close": d} for i, s, e, d in rows]}
+
+
+# ----------------------------------------------------------------------------- scorecard store (TOL-005)
+class Scorecard(BaseModel):
+    strategy_key: str
+    timeframe: str
+    side: Literal["long", "short"]
+    time_window: Literal["all_day", "open", "mid", "late"]
+    trades: int = Field(ge=0)
+    wins: int = Field(ge=0)
+    win_rate_pct: float
+    expectancy_r: float
+    band_low_r: float
+    band_high_r: float
+    flagged: bool
+    flag_reason: str | None = None
+
+
+class ScorecardWriteArgs(BaseModel):
+    scorecards: list[Scorecard]
+
+
+@tool("scorecards_write", "Store this run's scorecards and drift flags.", ScorecardWriteArgs, agents=("clio",),
+      writes=True)
+def scorecards_write(ctx: ToolContext, c, a: ScorecardWriteArgs) -> dict:
+    if ctx.run_id is None:
+        raise ToolError("no_run", "scorecards can only be stored inside an agent run")
+    session = ctx.as_of.tz_convert(IST).date()
+    for s in a.scorecards:
+        c.execute(
+            "INSERT INTO usr.scorecards (user_id, agent_run_id, session, strategy_key, timeframe, side, time_window, "
+            "trades, wins, win_rate_pct, expectancy_r, band_low_r, band_high_r, flagged, flag_reason) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (ctx.user_id, ctx.run_id, session, s.strategy_key, s.timeframe, s.side, s.time_window, s.trades, s.wins,
+             s.win_rate_pct, s.expectancy_r, s.band_low_r, s.band_high_r, s.flagged, s.flag_reason))
+    return {"stored": len(a.scorecards)}
+
+
+class ScorecardReadArgs(BaseModel):
+    flagged_only: bool = False
+    sessions: int = Field(5, ge=1, le=60, description="how many of the latest reviewed sessions to return")
+
+
+@tool("scorecards_read", "Scorecards of the latest reviewed sessions, newest first.", ScorecardReadArgs,
+      agents=("clio",))
+def scorecards_read(ctx: ToolContext, c, a: ScorecardReadArgs) -> dict:
+    cur = c.execute(
+        "SELECT session, strategy_key, timeframe, side, time_window, trades, wins, win_rate_pct::float8 AS win_rate_pct, "
+        "expectancy_r::float8 AS expectancy_r, flagged, flag_reason FROM usr.scorecards "
+        "WHERE user_id = %s AND session <= %s AND (NOT %s OR flagged) "
+        "AND session IN (SELECT DISTINCT session FROM usr.scorecards WHERE user_id = %s AND session <= %s "
+        "                ORDER BY session DESC LIMIT %s) "
+        "ORDER BY session DESC, strategy_key, time_window",
+        (ctx.user_id, ctx.as_of.tz_convert(IST).date(), a.flagged_only, ctx.user_id,
+         ctx.as_of.tz_convert(IST).date(), a.sessions))
+    names = [d.name for d in cur.description]
+    return {"scorecards": [dict(zip(names, r)) for r in cur.fetchall()]}

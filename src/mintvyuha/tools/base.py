@@ -49,19 +49,21 @@ class Tool:
     fn: Callable[..., Any]              # fn(ctx, c, args) -> data
     agents: frozenset[str]              # roles allowed to call it
     needs_db: bool = True
+    writes: bool = False                # a tool that stores something; never offered to a model's free choice
 
 
 TOOLS: dict[str, Tool] = {}
 
 
-def tool(name: str, description: str, params: type[BaseModel], agents: tuple[str, ...], needs_db: bool = True):
+def tool(name: str, description: str, params: type[BaseModel], agents: tuple[str, ...], needs_db: bool = True,
+         writes: bool = False):
     """Register a function as a tool."""
     unknown = set(agents) - set(AGENTS)
     if unknown:
         raise ValueError(f"tool {name}: unknown agent(s) {sorted(unknown)}")
 
     def register(fn):
-        TOOLS[name] = Tool(name, description, params, fn, frozenset(agents), needs_db)
+        TOOLS[name] = Tool(name, description, params, fn, frozenset(agents), needs_db, writes)
         return fn
     return register
 
@@ -112,7 +114,7 @@ def call(ctx: ToolContext, name: str, args: dict | None = None) -> dict:
     return {"ok": True, "tool": name, "data": to_plain(data)}
 
 
-def describe(agent: str) -> list[dict]:
+def describe(agent: str, read_only: bool = False) -> list[dict]:
     """The tools one agent is offered, with the argument schema a model needs to call them."""
     return [{"name": t.name, "description": t.description, "parameters": t.params.model_json_schema()}
-            for t in TOOLS.values() if agent in t.agents]
+            for t in TOOLS.values() if agent in t.agents and not (read_only and t.writes)]

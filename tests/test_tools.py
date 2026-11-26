@@ -36,8 +36,10 @@ def echo():
 
 def test_each_agent_is_offered_only_its_own_tools():
     offered = {agent: {t["name"] for t in describe(agent)} for agent in base.AGENTS}
-    assert offered["argus"] == {"market_data", "indicators"}
-    assert offered["clio"] == {"market_data", "indicators", "trade_journal"}
+    assert offered["argus"] == {"market_data", "indicators", "market_index"}
+    assert offered["clio"] == {"market_data", "indicators", "trade_journal", "data_fault_check", "scorecards_write",
+                               "scorecards_read"}
+    assert "scorecards_write" not in {t["name"] for t in describe("clio", read_only=True)}   # never a model's free choice
     assert offered["metis"] == {"research_memory_search", "variable_registry"}
     assert offered["themis"] == {"variable_registry", "risk_quota_check"}
     assert "research_memory_search" not in offered["themis"]      # the critic never sees the advisor's lessons

@@ -8,6 +8,9 @@
   memory-index [--user U]                  rebuild the shared research memory, or one user's own index
   memory-search --user U "QUERY"           search research memory as that user
   tool --user U --agent A NAME [JSON]      call one agent tool the way that agent would
+  llm-check --user U                       one small LLM call through the routing rules; shows provider and cost
+  agents-run --user U --run N [--session D]   the end-of-day agent review of a stored run
+  agents-show --user U [--id K]            list agent runs, or print one run step by step
 """
 import argparse
 import getpass
@@ -138,6 +141,57 @@ def cmd_tool(args) -> None:
     print(json.dumps(call(ctx, args.name, json.loads(args.arguments)), indent=2))
 
 
+def cmd_llm_check(args) -> None:
+    from mintvyuha.agents import llm
+    with connect() as conn:
+        user_id = store.user_id_for(conn, args.user)
+    with user_session(user_id) as c:
+        room, numbers = llm.budget_left(c, user_id)
+        print("budget:", json.dumps(numbers))
+        if not room:
+            raise SystemExit("a spending cap is reached; no call made")
+        try:
+            reply = llm.ask(c, user_id, "check", [{"role": "user", "content": 'Reply with exactly: {"ok": true}'}])
+        except llm.LLMFailed as problem:                  # caught inside, so the failed call is still recorded
+            print(f"the call failed: {problem}")
+            return
+    print(f"provider: {reply.provider}\ntokens: {reply.prompt_tokens} in, {reply.completion_tokens} out\n"
+          f"cost: ${reply.cost_usd:.6f}\nanswer: {reply.text.strip()[:80]}")
+
+
+def cmd_agents_run(args) -> None:
+    from mintvyuha.graph.supervisor import run_agents
+    with connect() as conn:
+        user_id = store.user_id_for(conn, args.user)
+    with user_session(user_id) as c:
+        row = c.execute("SELECT horizon, date_to FROM usr.runs WHERE run_id = %s", (args.run,)).fetchone()
+    if row is None:
+        raise SystemExit(f"{args.user} has no run {args.run}")
+    print(json.dumps(run_agents(user_id, row[0], args.session or row[1], args.run), indent=2))
+
+
+def cmd_agents_show(args) -> None:
+    with connect() as conn:
+        user_id = store.user_id_for(conn, args.user)
+    with user_session(user_id) as c:
+        if args.id is None:
+            print("id   session     run  result   regime           calls  cost $    reason")
+            for r in c.execute("SELECT agent_run_id, session, source_run_id, result, regime, llm_calls, cost_usd, reason "
+                               "FROM usr.agent_runs WHERE user_id = %s ORDER BY agent_run_id", (user_id,)):
+                print(f"{r[0]:<4} {r[1]}  {r[2] or '-':<4} {r[3] or 'running':<8} {r[4] or '-':<16} {r[5]:<6} "
+                      f"{r[6]:<9.6f} {(r[7] or '')[:90]}")
+            return
+        steps = c.execute("SELECT seq, agent, kind, name, input, output, ms FROM usr.agent_steps "
+                          "WHERE user_id = %s AND agent_run_id = %s ORDER BY seq", (user_id, args.id)).fetchall()
+    for seq, agent, kind, name, given, got, ms in steps:
+        print(f"\n[{seq}] {agent} / {kind} / {name}  ({ms} ms)")
+        if kind == "llm":                                 # the prompt is long: show the answer
+            print("  answer:", json.dumps(got)[:args.width])
+        else:
+            print("  in: ", json.dumps(given)[:args.width])
+            print("  out:", json.dumps(got)[:args.width])
+
+
 def main(argv: list[str] | None = None) -> None:
     registry.load_plugins()
     parser = argparse.ArgumentParser(prog="mintvyuha", description=__doc__,
@@ -193,6 +247,22 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("name")
     p.add_argument("arguments", nargs="?", default="{}", help="the tool's arguments as JSON")
     p.set_defaults(func=cmd_tool)
+
+    p = sub.add_parser("llm-check", help="one small LLM call; shows provider and cost")
+    p.add_argument("--user", required=True)
+    p.set_defaults(func=cmd_llm_check)
+
+    p = sub.add_parser("agents-run", help="run the end-of-day agent review of a stored run")
+    p.add_argument("--user", required=True)
+    p.add_argument("--run", type=int, required=True, help="the stored trading run to review")
+    p.add_argument("--session", help="the session reviewed, YYYY-MM-DD; default: the run's last session")
+    p.set_defaults(func=cmd_agents_run)
+
+    p = sub.add_parser("agents-show", help="list agent runs, or print one step by step")
+    p.add_argument("--user", required=True)
+    p.add_argument("--id", type=int)
+    p.add_argument("--width", type=int, default=600, help="characters shown per line")
+    p.set_defaults(func=cmd_agents_show)
 
     args = parser.parse_args(argv)
     args.func(args)

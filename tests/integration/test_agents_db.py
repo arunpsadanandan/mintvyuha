@@ -1,0 +1,203 @@
+"""An agent run end to end against the database, with a scripted stand-in for the model (FSD AGT-003 to AGT-012,
+AGT-031, AGT-032, AGT-042, AGT-055, LLM-004, LLM-006, LLM-007, ISO).
+
+Needs the database and market data for 1 and 2 Sep 2026; skipped where they are missing.
+"""
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pandas as pd
+import psycopg
+import pytest
+
+from mintvyuha.agents import llm
+from mintvyuha.config import AGENTS, PATHS
+from mintvyuha.data import store
+from mintvyuha.data.db import connect, user_session
+from mintvyuha.engine.planner import Plan
+from mintvyuha.engine.settings import SWING
+from mintvyuha.engine.simulator import Simulator
+from mintvyuha.graph.supervisor import run_agents
+
+KEY = "t_agents_strategy"
+NAMES = ("t_agents_owner", "t_agents_other")
+SESSION = "2026-09-02"
+
+
+def _ready() -> bool:
+    try:
+        with connect() as conn:
+            conn.execute("SELECT 1 FROM usr.agent_runs LIMIT 1")
+            days = conn.execute("SELECT count(DISTINCT ts::date) FROM market.bars_1d "
+                                "WHERE ts >= '2026-07-01' AND ts < '2026-09-03'").fetchone()[0]
+        return days >= 30
+    except psycopg.Error:
+        return False
+
+
+pytestmark = pytest.mark.skipif(not _ready(), reason="database with agent tables and market data is not reachable")
+
+
+def _clean(conn):
+    conn.execute("DELETE FROM app.users WHERE username = ANY(%s)", (list(NAMES),))
+    conn.execute("DELETE FROM app.strategy_catalog WHERE strategy_key = %s", (KEY,))
+
+
+def _bars(day, rows):
+    ts = pd.date_range(f"{day} 09:15", periods=len(rows), freq="5min", tz="Asia/Kolkata")
+    return pd.DataFrame(rows, columns=["open", "high", "low", "close"]).assign(ts=ts)
+
+
+@pytest.fixture(scope="module")
+def world():
+    """The owner has a stored run with three losing trades, entered 1 Sep and stopped out by 2 Sep."""
+    with connect() as conn:
+        _clean(conn)
+        ids = {n: conn.execute("INSERT INTO app.users (username, role) VALUES (%s, 'trader') RETURNING user_id",
+                               (n,)).fetchone()[0] for n in NAMES}
+        store.publish_strategy(conn, SimpleNamespace(key=KEY, name="Test strategy", rule_version="0.1"))
+    symbols = ("T_AAA", "T_BBB", "T_CCC")
+    plans = [Plan(s, KEY, "swing", "1D", "long", 100.0, 98.0, 104.0, 100, 2.0, 8.0, i + 1, None) for i, s in enumerate(symbols)]
+    sim = Simulator(SWING)
+    sim.run_session("2026-09-01", plans, {s: _bars("2026-09-01", [(101, 101.2, 99.9, 100.5)]) for s in symbols},
+                    {s: (100.5, 1.0) for s in symbols})
+    sim.run_session(SESSION, [], {s: _bars(SESSION, [(100, 100.2, 97.0, 97.5)]) for s in symbols},
+                    {s: (97.5, 1.0) for s in symbols})
+    owner = ids[NAMES[0]]
+    with user_session(owner) as c:
+        sv, _ = store.active_strategy_version(c, owner, KEY, "swing", {})
+        hv, _ = store.active_horizon_version(c, owner, "swing", {})
+        account = store.paper_account(c, owner, "swing", SWING.capital)
+        run = store.save_run(c, owner, kind="backtest", horizon="swing", strategy_key=KEY, strategy_version_id=sv,
+                             horizon_version_id=hv, account_id=account, date_from="2026-09-01", date_to=SESSION,
+                             started_at=datetime.now(timezone.utc), sim=sim)
+        trade_ids = [r[0] for r in c.execute("SELECT position_id FROM usr.positions ORDER BY 1")]
+    yield SimpleNamespace(owner=owner, other=ids[NAMES[1]], run=run, trade_ids=trade_ids)
+    with connect() as conn:
+        _clean(conn)
+
+
+@pytest.fixture
+def small(world, monkeypatch, tmp_path):
+    """Three trades are enough to judge in these tests; each test starts with no earlier agent runs."""
+    for key, value in {"min_trades": 3, "min_sessions": 1, "min_slice_trades": 3}.items():
+        monkeypatch.setitem(AGENTS, key, value)
+    monkeypatch.setitem(PATHS, "traces_dir", tmp_path)
+    with user_session(world.owner) as c:
+        c.execute("DELETE FROM usr.agent_runs WHERE user_id = %s", (world.owner,))
+        c.execute("DELETE FROM usr.llm_calls WHERE user_id = %s", (world.owner,))
+        c.execute("DELETE FROM usr.agent_settings WHERE user_id = %s", (world.owner,))
+    yield
+    llm.set_transport(None)
+
+
+def script(*answers):
+    """The model's answers, in order. A call beyond the script fails the test."""
+    queue = list(answers)
+    llm.set_transport(lambda messages: llm.Reply(queue.pop(0), prompt_tokens=120, completion_tokens=30,
+                                                 cost_usd=0.0002, provider="scripted"))
+    return queue
+
+
+REGIME = '{"summary": "Quiet, range-bound market.", "watch_for": ["a break of the 20-day average"]}'
+LOOK = '{"thought": "see how the trades ended", "action": {"tool": "trade_journal", "args": {"limit": 5}}, "finding": null}'
+
+
+def finding(ids, pattern="threshold"):
+    return ('Answer: {"thought": "all three hit the stop within a day", "action": null, "finding": {"pattern": "%s", '
+            '"summary": "Every trade was stopped out the next session.", "evidence": ["3 of 3 trades hit the stop"], '
+            '"trade_ids": %s}}' % (pattern, ids))
+
+
+def rows(user, sql, *args):
+    with user_session(user) as c:
+        return c.execute(sql, args).fetchall()
+
+
+def test_a_full_review_ends_in_a_finding_with_every_step_recorded(world, small):
+    left = script(REGIME, LOOK, finding(world.trade_ids[:2] + [987654321]))
+    out = run_agents(world.owner, "swing", SESSION, world.run)
+    assert out["result"] == "finding" and out["regime"] and out["llm_calls"] == 3 and left == []
+    assert out["cost_usd"] == pytest.approx(0.0006)
+
+    (state,) = rows(world.owner, "SELECT state FROM usr.agent_runs WHERE agent_run_id = %s", out["agent_run_id"])[0]
+    assert state["finding"]["trade_ids"] == world.trade_ids[:2]          # the invented ID was dropped by code
+    assert state["finding"]["ids_dropped"] == 1 and state["finding"]["pattern"] == "threshold"
+    assert state["flagged"]["time_window"] == "all_day" and state["flagged"]["expectancy_r"] < -0.5
+
+    steps = rows(world.owner, "SELECT agent, kind, name FROM usr.agent_steps WHERE agent_run_id = %s ORDER BY seq",
+                 out["agent_run_id"])
+    assert [s[0] for s in steps][:2] == ["gate", "argus"] and steps[-1] == ("athena", "decision", "finding")
+    assert ("clio", "tool", "scorecards_write") in steps and ("clio", "llm", "review step 2") in steps
+    assert len(rows(world.owner, "SELECT 1 FROM usr.llm_calls WHERE ok")) == 3
+    assert len(rows(world.owner, "SELECT 1 FROM usr.scorecards WHERE flagged")) >= 1
+    assert (small is None) and open(out["trace_file"]).read().count("\n") == out["steps"]
+
+    for table in ("agent_runs", "agent_steps", "llm_calls", "scorecards"):   # nothing of it shows for another user
+        assert rows(world.other, f"SELECT count(*) FROM usr.{table}")[0][0] == 0
+
+
+def test_a_failed_gate_holds_before_any_model_call(world, small, monkeypatch):
+    monkeypatch.setitem(AGENTS, "min_trades", 20)
+    left = script(REGIME)
+    out = run_agents(world.owner, "swing", SESSION, world.run)
+    assert out["result"] == "hold" and "closed trades" in out["reason"] and out["llm_calls"] == 0 and left == [REGIME]
+
+
+def test_the_kill_switch_and_the_spending_cap_stop_a_run_at_the_gate(world, small):
+    script()
+    with user_session(world.owner) as c:
+        c.execute("INSERT INTO usr.agent_settings (user_id, agents_enabled) VALUES (%s, false)", (world.owner,))
+    assert "switched off" in run_agents(world.owner, "swing", SESSION, world.run)["reason"]
+    with user_session(world.owner) as c:
+        c.execute("UPDATE usr.agent_settings SET agents_enabled = true, day_usd = 0.01 WHERE user_id = %s", (world.owner,))
+        c.execute("INSERT INTO usr.llm_calls (user_id, agent, model, cost_usd, ok) VALUES (%s, 'check', 'm', 0.02, true)",
+                  (world.owner,))
+    out = run_agents(world.owner, "swing", SESSION, world.run)
+    assert out["result"] == "hold" and "spending cap" in out["reason"] and out["llm_calls"] == 0
+
+
+def test_an_answer_that_cannot_be_read_ends_in_hold(world, small):
+    script(REGIME, "I think the stops are too tight.")
+    out = run_agents(world.owner, "swing", SESSION, world.run)
+    assert out["result"] == "hold" and "could not be read" in out["reason"] and out["regime"]
+
+
+def test_unclear_or_uncited_findings_end_in_hold(world, small):
+    script(REGIME, finding(world.trade_ids, pattern="unclear"))
+    assert "could not explain" in run_agents(world.owner, "swing", SESSION, world.run)["reason"]
+    script(REGIME, finding([111111111]))
+    assert "cites no trade" in run_agents(world.owner, "swing", SESSION, world.run)["reason"]
+
+
+def test_the_step_limit_ends_in_hold(world, small, monkeypatch):
+    monkeypatch.setitem(AGENTS, "clio_max_steps", 2)
+    script(REGIME, LOOK, LOOK)
+    out = run_agents(world.owner, "swing", SESSION, world.run)
+    assert out["result"] == "hold" and "limit of 2 steps" in out["reason"] and out["llm_calls"] == 3
+
+
+def test_a_regime_change_pauses_tuning_and_asks_the_user(world, small):
+    with user_session(world.owner) as c:
+        c.execute("INSERT INTO usr.agent_runs (user_id, horizon, session, source_run_id, status, result, regime) "
+                  "VALUES (%s, 'swing', '2026-08-31', %s, 'done', 'hold', 'not_a_real_regime')", (world.owner, world.run))
+    script(REGIME)
+    out = run_agents(world.owner, "swing", SESSION, world.run)
+    assert out["result"] == "hold" and "regime changed from not_a_real_regime" in out["reason"]
+    assert out["regime"] and out["llm_calls"] == 1
+
+
+def test_a_slice_inside_its_band_means_nothing_to_review(world, small, monkeypatch):
+    monkeypatch.setitem(AGENTS, "band_low_r", -5.0)
+    script(REGIME)
+    out = run_agents(world.owner, "swing", SESSION, world.run)
+    assert out["result"] == "hold" and "nothing to review" in out["reason"] and out["llm_calls"] == 1
+
+
+def test_a_model_that_does_not_answer_ends_in_hold_and_the_failed_call_is_recorded(world, small):
+    def down(messages):
+        raise llm.LLMFailed("connection refused")
+    llm.set_transport(down)
+    out = run_agents(world.owner, "swing", SESSION, world.run)
+    assert out["result"] == "hold" and "did not answer" in out["reason"]
+    assert rows(world.owner, "SELECT ok, error FROM usr.llm_calls") == [(False, "connection refused")]
