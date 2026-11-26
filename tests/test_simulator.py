@@ -87,6 +87,9 @@ def test_position_is_closed_at_the_holding_limit():
     sim.run_session(DAY2, [], {"AAA": bars(DAY2, [(100.3, 100.6, 100.1, 100.4)])}, {"AAA": (100.4, 1.0)})
     (trade,) = sim.closed
     assert (trade.exit_reason, trade.sessions_held) == ("max_holding", 2)
+    # the sale money counts in that day's equity: about 100 shares x 100 less small costs, not zero
+    assert sim.equity_curve[-1][1] == pytest.approx(sim.cash)
+    assert sim.equity_curve[-1][1] > SWING.capital * 0.99
 
 
 # ---- drawdown stop, per strategy (FSD PLN-090 to PLN-099) ----

@@ -166,7 +166,7 @@ class Simulator:
     def _after_close(self, session, closes: dict[str, tuple[float, float]]) -> None:
         """Once a day after the close: holding limit, swing trailing stop, equity, and each strategy's drawdown stop."""
         close_ts = pd.Timestamp(session).tz_localize("Asia/Kolkata") + pd.Timedelta(hours=15, minutes=30)
-        equity = self.cash
+        held = 0.0                                # market value of the positions still open after this close
         unrealised: dict[str, float] = {}
         for pos in list(self.open.values()):
             pos.sessions_held += 1
@@ -183,9 +183,10 @@ class Simulator:
                     pos.stop = stop
             sign = 1 if pos.direction == "long" else -1
             gain = sign * (close - pos.entry_price) * pos.qty
-            equity += pos.qty * pos.entry_price + gain
+            held += pos.qty * pos.entry_price + gain
             key = pos.plan.strategy_key
             unrealised[key] = unrealised.get(key, 0.0) + gain - pos.charges    # entry charges are already spent
+        equity = self.cash + held                 # cash is read after the loop: a holding-limit exit above has just paid into it
         self.equity_curve.append((session, equity))
         for key, book in self.strategies.items():
             book["equity"] = book["quota"] + book["realised"] + unrealised.get(key, 0.0)
