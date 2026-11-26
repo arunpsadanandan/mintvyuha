@@ -160,6 +160,7 @@ def research_memory_search(ctx: ToolContext, c, a: MemoryArgs) -> dict:
                          strategy=a.strategy, timeframe=a.timeframe, regime=a.regime)
     return {"query": a.query, "hits": [{"id": h.id, "type": h.type, "scope": h.scope, "similarity": h.similarity,
                                         "text": h.text, "variable_id": h.meta.get("variable_id"),
+                                        "status": h.meta.get("status"),
                                         "regime": h.meta.get("regime"), "date": h.meta.get("date"),
                                         "evidence_count": h.meta.get("evidence_count")} for h in hits]}
 

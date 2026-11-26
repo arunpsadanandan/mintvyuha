@@ -1,76 +1,71 @@
 # Collection: change outcomes
-# What happened AFTER each approved or tested change. Synthetic, for the CP 3.1 demo.
+# What happened AFTER each approved or tested change. All records are synthetic, written for the demonstration.
 
 - id: OUT-001
   type: change_outcome
-  variable_id: intraday.auto_plan_min_score
-  group: strategy_threshold
+  variable_id: seiden_sd.buffer_atr_mult
   strategy: seiden_sd
-  timeframe: any
-  regime: trend_up
-  date: 2026-07-20
-  status: active
-  evidence_count: 15
-  text: >
-    Min score raised 14 -> 15 on 2 Jul and measured over 15 sessions: trade count
-    fell 30%, expectancy stayed inside the backtest band. No effect on results.
-    Reverted to 14.
-
-- id: OUT-002
-  type: change_outcome
-  variable_id: intraday.auto_plan_min_score
-  group: strategy_threshold
-  strategy: seiden_sd
-  timeframe: any
-  regime: range
-  date: 2026-08-25
-  status: active
-  evidence_count: 12
-  text: >
-    Min score raised again, 14 -> 16 over 5-9 Aug: trade count fell 55%, the
-    remaining trades lost at the same rate. Repeated value changes also caused an
-    operational incident (INC-004). No effect. Reverted to 14.
-
-- id: OUT-003
-  type: change_outcome
-  variable_id: intraday.entry_start_hour
-  group: time
-  strategy: seiden_sd
-  timeframe: 15MIN
-  regime: trend_up
-  date: 2026-07-28
+  timeframe: 1D
+  regime: high_volatility
+  date: 2026-09-10
   status: active
   evidence_count: 18
   text: >
-    Entry start gate 09:15 -> 10:00 tested in paper during a strong uptrend:
-    it skipped early trend-continuation entries that would have won, and
-    expectancy fell slightly (-0.1R vs baseline). Rejected for trending markets.
+    Buffer raised from 0.05 to 0.07 ATR during a volatile, falling market and measured over 18
+    trades: stop-outs in the first session fell from 11 to 7 and the average result improved
+    from minus 0.45R to minus 0.20R. The change was kept for that regime, to be reverted when
+    10-day volatility falls back to its 60-day level.
+
+- id: OUT-002
+  type: change_outcome
+  variable_id: seiden_sd.min_score
+  strategy: seiden_sd
+  timeframe: 1D
+  regime: trend_down
+  date: 2026-08-20
+  status: active
+  evidence_count: 22
+  text: >
+    Minimum score raised from 7 to 8 in a falling market: the number of trades halved and the
+    remaining trades were stopped out at the same rate. No effect on the average result. Reverted to 7.
+
+- id: OUT-003
+  type: change_outcome
+  variable_id: seiden_sd.min_score
+  strategy: seiden_sd
+  timeframe: 1D
+  regime: high_volatility
+  date: 2026-09-25
+  status: active
+  evidence_count: 16
+  text: >
+    Minimum score raised from 7 to 8 a second time, in a volatile market: again fewer trades
+    and the same loss rate. The score does not separate winners from losers in this regime.
+    Reverted to 7.
 
 - id: OUT-004
   type: change_outcome
-  variable_id: intraday.trail_breakeven_r
-  group: operational_threshold
+  variable_id: swing.target_r
   strategy: all
-  timeframe: any
-  regime: any
-  date: 2026-08-01
+  timeframe: 1D
+  regime: trend_up
+  date: 2026-07-25
   status: active
-  evidence_count: 20
+  evidence_count: 30
   text: >
-    Breakeven trigger lowered 0.5R -> 0.3R on 12 Jul: full-stop losses fell,
-    expectancy improved slightly over 20 sessions. Kept.
+    Initial target raised from 2.0R to 2.5R in a rising market: average win rose and the win
+    rate was unchanged over 30 trades. Kept for rising markets only.
 
 - id: OUT-005
   type: change_outcome
-  variable_id: intraday.auto_plan_min_score
-  group: strategy_threshold
-  strategy: seiden_sd
-  timeframe: any
-  regime: range
-  date: 2026-09-18
-  status: active
+  variable_id: swing.atr_multiplier
+  strategy: all
+  timeframe: 1D
+  regime: sideways
+  date: 2026-06-20
+  status: superseded
   evidence_count: 12
   text: >
-    Third attempt: min score 14 -> 15 on 2 Sep. Same pattern as before, fewer
-    trades and unchanged expectancy. Reverted. Raising min score has now been
-    tried three times without effect.
+    Trailing stop widened from 2.0 to 2.5 ATR in a sideways market: trades gave back more open
+    profit and the average result fell. Reverted to 2.0. Superseded by the regime-specific
+    finding FND-004.

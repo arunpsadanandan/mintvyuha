@@ -10,9 +10,13 @@ import pandas as pd
 import psycopg
 import pytest
 
+import hashlib
+
+import numpy as np
+
 from mintvyuha.agents import llm
 from mintvyuha.config import AGENTS, PATHS
-from mintvyuha.data import store
+from mintvyuha.data import memory, store
 from mintvyuha.data.db import connect, user_session
 from mintvyuha.engine.planner import Plan
 from mintvyuha.engine.settings import SWING
@@ -83,12 +87,39 @@ def small(world, monkeypatch, tmp_path):
     for key, value in {"min_trades": 3, "min_sessions": 1, "min_slice_trades": 3}.items():
         monkeypatch.setitem(AGENTS, key, value)
     monkeypatch.setitem(PATHS, "traces_dir", tmp_path)
+    pytest.importorskip("chromadb")                    # Metis needs research memory: a small one, built here
+    kb = tmp_path / "kb"
+    kb.mkdir()
+    (kb / "seed.yaml").write_text(SEEDS)
+    monkeypatch.setitem(PATHS, "vectordb_dir", tmp_path / "vectordb")
+    memory.set_embedder(word_vectors)
+    memory.index_shared(kb)
     with user_session(world.owner) as c:
         c.execute("DELETE FROM usr.agent_runs WHERE user_id = %s", (world.owner,))
         c.execute("DELETE FROM usr.llm_calls WHERE user_id = %s", (world.owner,))
         c.execute("DELETE FROM usr.agent_settings WHERE user_id = %s", (world.owner,))
     yield
     llm.set_transport(None)
+    memory.set_embedder(None)
+
+
+SEEDS = """
+- {id: FND-001, type: research_finding, variable_id: swing.target_r, strategy: all, timeframe: any, regime: any,
+   date: 2026-05-31, status: active, evidence_count: 40, text: "Every trade stopped out the next session in volatile markets."}
+- {id: OUT-001, type: change_outcome, variable_id: swing.target_r, strategy: all, timeframe: any, regime: any,
+   date: 2026-06-30, status: active, evidence_count: 12, text: "Initial target raised to 2.5 R and the average result improved."}
+"""
+
+
+def word_vectors(texts):
+    """Stand-in embedding: each word switches on one of 64 slots."""
+    out = []
+    for text in texts:
+        v = np.zeros(64)
+        for word in text.lower().replace(".", " ").split():
+            v[int(hashlib.md5(word.encode()).hexdigest(), 16) % 64] += 1.0
+        out.append((v / (np.linalg.norm(v) or 1.0)).tolist())
+    return out
 
 
 def script(*answers):
@@ -109,27 +140,43 @@ def finding(ids, pattern="threshold"):
             '"trade_ids": %s}}' % (pattern, ids))
 
 
+L1 = ('{"diagnoses": [{"name": "regime_shift", "claim": "volatile market stops trades out", "evidence": ["FND-001"], '
+      '"reasoning": "matches the finding", "score": 0.8}, {"name": "random_variance", "claim": "chance", "evidence": [], "score": 0.2}]}')
+L2 = ('{"changes": [{"diagnosis": "regime_shift", "variable_id": "swing.target_r", "new_value": 2.5, "applies_when": '
+      '"high volatility only", "revert_when": "volatility back to normal", "claim": "a wider target helped before", '
+      '"evidence": ["OUT-001", "OUT-999"], "score": 0.7}, {"diagnosis": "regime_shift", "variable_id": "swing.target_r", '
+      '"new_value": 3.5, "applies_when": "always", "revert_when": "never", "claim": "go further", "evidence": ["OUT-001"], "score": 0.9}]}')
+
+
 def rows(user, sql, *args):
     with user_session(user) as c:
         return c.execute(sql, args).fetchall()
 
 
 def test_a_full_review_ends_in_a_finding_with_every_step_recorded(world, small):
-    left = script(REGIME, LOOK, finding(world.trade_ids[:2] + [987654321]))
+    left = script(REGIME, LOOK, finding(world.trade_ids[:2] + [987654321]), L1, L2)
     out = run_agents(world.owner, "swing", SESSION, world.run)
-    assert out["result"] == "finding" and out["regime"] and out["llm_calls"] == 3 and left == []
-    assert out["cost_usd"] == pytest.approx(0.0006)
+    assert out["result"] == "finding" and out["regime"] and out["llm_calls"] == 5 and left == []
+    assert out["cost_usd"] == pytest.approx(0.0010)
 
     (state,) = rows(world.owner, "SELECT state FROM usr.agent_runs WHERE agent_run_id = %s", out["agent_run_id"])[0]
     assert state["finding"]["trade_ids"] == world.trade_ids[:2]          # the invented ID was dropped by code
     assert state["finding"]["ids_dropped"] == 1 and state["finding"]["pattern"] == "threshold"
     assert state["flagged"]["time_window"] == "all_day" and state["flagged"]["expectancy_r"] < -0.5
 
+    (candidate,) = state["candidates"]                                  # Metis: one change passed the code checks
+    assert (candidate["variable_id"], candidate["new_value"], candidate["current"]) == ("swing.target_r", 2.5, 2.0)
+    assert candidate["evidence"] == ["OUT-001"] and candidate["ids_dropped"] == 1
+    pruned = [n for n in state["tree"]["nodes"] if n["status"] == "pruned"]
+    assert any("larger than the allowed step" in n["reason"] for n in pruned)      # the whole tree is stored
+    assert [n["kind"] for n in state["tree"]["nodes"] if n["level"] == 2].count("hold") == 2
+
     steps = rows(world.owner, "SELECT agent, kind, name FROM usr.agent_steps WHERE agent_run_id = %s ORDER BY seq",
                  out["agent_run_id"])
     assert [s[0] for s in steps][:2] == ["gate", "argus"] and steps[-1] == ("athena", "decision", "finding")
     assert ("clio", "tool", "scorecards_write") in steps and ("clio", "llm", "review step 2") in steps
-    assert len(rows(world.owner, "SELECT 1 FROM usr.llm_calls WHERE ok")) == 3
+    assert ("metis", "tool", "research_memory_search") in steps and ("metis", "rule", "level 2 code checks") in steps
+    assert len(rows(world.owner, "SELECT 1 FROM usr.llm_calls WHERE ok")) == 5
     assert len(rows(world.owner, "SELECT 1 FROM usr.scorecards WHERE flagged")) >= 1
     assert (small is None) and open(out["trace_file"]).read().count("\n") == out["steps"]
 
@@ -170,12 +217,12 @@ def test_the_daily_token_cap_stops_a_run_even_when_calls_cost_nothing(world, sma
 
 def test_an_unreadable_answer_gets_one_repair_request_then_hold(world, small):
     broken = '{"thought": "the "tight" stops", "action": null}'
-    script(REGIME, broken, finding(world.trade_ids))                    # repaired on the second try
+    script(REGIME, broken, finding(world.trade_ids), L1, L2)            # repaired on the second try
     out = run_agents(world.owner, "swing", SESSION, world.run)
-    assert out["result"] == "finding" and out["llm_calls"] == 3
+    assert out["result"] == "finding" and out["llm_calls"] == 5
     names = [r[0] for r in rows(world.owner, "SELECT name FROM usr.agent_steps WHERE agent_run_id = %s AND kind = 'llm' "
                                              "ORDER BY seq", out["agent_run_id"])]
-    assert names == ["explain the regime", "review step 1", "review step 1 (repair)"]
+    assert names[:3] == ["explain the regime", "review step 1", "review step 1 (repair)"]
 
     script(REGIME, broken, "I think the stops are too tight.")          # still unreadable: Hold
     out = run_agents(world.owner, "swing", SESSION, world.run)
@@ -220,3 +267,12 @@ def test_a_model_that_does_not_answer_ends_in_hold_and_the_failed_call_is_record
     out = run_agents(world.owner, "swing", SESSION, world.run)
     assert out["result"] == "hold" and "did not answer" in out["reason"]
     assert rows(world.owner, "SELECT ok, error FROM usr.llm_calls") == [(False, "connection refused")]
+
+
+def test_when_no_change_passes_the_checks_the_run_holds_and_keeps_the_tree(world, small):
+    only_bad = L2.replace('"new_value": 2.5', '"new_value": 2.0')          # first change now equals the current value
+    script(REGIME, finding(world.trade_ids), L1, only_bad)
+    out = run_agents(world.owner, "swing", SESSION, world.run)
+    assert out["result"] == "hold" and "no proposed change passed the code checks" in out["reason"]
+    (state,) = rows(world.owner, "SELECT state FROM usr.agent_runs WHERE agent_run_id = %s", out["agent_run_id"])[0]
+    assert state["candidates"] == [] and len(state["tree"]["nodes"]) >= 5 and state["finding"]["pattern"] == "threshold"

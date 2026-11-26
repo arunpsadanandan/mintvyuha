@@ -1,79 +1,58 @@
 # Collection: research findings
-# Conclusions from backtests and live reviews. Synthetic, for the CP 3.1 demo.
+# Conclusions from backtests and reviews. All records are synthetic, written for the demonstration.
 
 - id: FND-001
   type: research_finding
-  variable_id: intraday.entry_start_hour
-  group: time
+  variable_id: seiden_sd.buffer_atr_mult
   strategy: seiden_sd
-  timeframe: any
-  regime: any
-  date: 2026-05-31
+  timeframe: 1D
+  regime: high_volatility
+  date: 2026-08-31
   status: active
-  evidence_count: 286000
+  evidence_count: 140
   text: >
-    Multi-year intraday backtest of zone touches: about 90% of touches happen in
-    the first 75 minutes, and touches before 10:30 reach a 1R target about 10%
-    of the time, versus about 50% for touches between 10:30 and 14:00. The
-    opening session is dominated by gap noise and stop runs.
+    Long demand-zone entries taken while the market is volatile and falling are mostly stopped
+    out near minus 1R within one or two sessions. In those trades the stop sat less than one
+    daily ATR from the entry, inside ordinary daily movement. Losses were spread evenly over
+    dates and stocks, which points at the market regime and the stop distance, not at single events.
 
 - id: FND-002
   type: research_finding
-  variable_id: intraday.entry_start_hour
-  group: time
+  variable_id: seiden_sd.min_score
   strategy: seiden_sd
-  timeframe: 15MIN
-  regime: range
-  date: 2026-09-30
+  timeframe: 1D
+  regime: sideways
+  date: 2026-07-31
   status: active
-  evidence_count: 40
+  evidence_count: 210
   text: >
-    Live paper review over 40 sessions in a range-bound market: 15MIN demand-zone
-    entries taken before 10:30 averaged -0.4R, while entries after 10:30 averaged
-    +0.2R. A 10:30 start gate would have removed most opening-session losses.
+    In a sideways market, zones scoring 8 or more did not win more often than zones scoring 7.
+    Raising the minimum score cut the number of trades by about half and left the average
+    result per trade unchanged.
 
 - id: FND-003
   type: research_finding
-  variable_id: intraday.auto_plan_timeframes
-  group: data
+  variable_id: seiden_sd.max_zone_touches
   strategy: seiden_sd
-  timeframe: 1HRS
+  timeframe: 1D
   regime: any
-  date: 2026-05-31
+  date: 2026-06-30
   status: active
-  evidence_count: 20500
+  evidence_count: 320
   text: >
-    For intraday trading, 1HRS zones gave the best target hit rate (about 21%
-    at 1R) while 5MIN zones produced huge touch volume with poor resolution.
-    15MIN zones sit in between.
+    Zones traded on their first return held more often than zones that had already been
+    touched once. The gap was widest when the market was trending and small when it was sideways.
 
 - id: FND-004
   type: research_finding
-  variable_id: intraday.entry_start_hour
-  group: time
-  strategy: seiden_sd
-  timeframe: 15MIN
+  variable_id: swing.atr_multiplier
+  strategy: all
+  timeframe: 1D
   regime: trend_up
-  date: 2026-04-10
-  status: superseded
-  superseded_by: FND-001
-  evidence_count: 12
-  text: >
-    Early observation from 12 trades: opening-session zone entries performed
-    best because of morning momentum. Small sample; later contradicted by the
-    multi-year backtest.
-
-- id: FND-005
-  type: research_finding
-  variable_id: seiden_sd.max_zone_touches
-  group: strategy_threshold
-  strategy: seiden_sd
-  timeframe: any
-  regime: any
-  date: 2026-06-20
+  date: 2026-07-15
   status: active
-  evidence_count: 1800
+  evidence_count: 95
   text: >
-    Second-touch zones resolved to target noticeably less often than first-touch
-    (fresh) zones; third touches were close to random. Freshness matters more
-    than the overall odds-enhancer score.
+    In a rising market a wider trailing stop of 2.5 ATR kept winning swing trades open longer
+    and raised the average win. In a sideways market the same setting gave back more open
+    profit before the exit.
