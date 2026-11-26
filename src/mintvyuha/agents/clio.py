@@ -12,7 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from mintvyuha.agents.gate import window_start
-from mintvyuha.agents.run import AgentRun, Hold
+from mintvyuha.agents.run import AgentRun, Hold, Points, Text
 from mintvyuha.config import AGENTS
 from mintvyuha.data.db import user_session
 from mintvyuha.tools.base import describe
@@ -66,13 +66,13 @@ class Action(BaseModel):
 
 class Finding(BaseModel):
     pattern: Literal["data_fault", "market_event", "regime", "threshold", "unclear"]
-    summary: str = Field(max_length=900)
-    evidence: list[str] = Field(default_factory=list, max_length=8)
+    summary: Text
+    evidence: Points = Field(default_factory=list)
     trade_ids: list[int] = Field(default_factory=list)
 
 
 class Step(BaseModel):
-    thought: str = Field(max_length=900)
+    thought: Text
     action: Action | None = None
     finding: Finding | None = None
 

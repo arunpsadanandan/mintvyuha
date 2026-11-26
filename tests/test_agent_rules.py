@@ -111,3 +111,9 @@ def test_an_answer_that_breaks_the_schema_is_refused():
     assert Step(thought="x", action={"tool": "trade_journal"}).action.args == {}
     with pytest.raises(ValidationError):
         Step(thought="x", finding={"pattern": "a hunch", "summary": "s"})
+
+
+def test_a_long_answer_is_shortened_not_refused():
+    step = Step(thought="x" * 5000, finding={"pattern": "threshold", "summary": "y" * 5000,
+                                             "evidence": [str(i) for i in range(20)], "trade_ids": [1]})
+    assert len(step.thought) == 1200 and len(step.finding.summary) == 1200 and len(step.finding.evidence) == 8

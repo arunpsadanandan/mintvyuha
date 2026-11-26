@@ -4,7 +4,7 @@ from __future__ import annotations
 import pandas as pd
 from pydantic import BaseModel, Field
 
-from mintvyuha.agents.run import AgentRun, Hold
+from mintvyuha.agents.run import AgentRun, Hold, Points, Text
 from mintvyuha.config import AGENTS
 from mintvyuha.data.db import user_session
 
@@ -38,8 +38,8 @@ def classify(days: list[dict]) -> tuple[str, dict]:
 
 
 class RegimeNote(BaseModel):
-    summary: str = Field(max_length=600)
-    watch_for: list[str] = Field(default_factory=list, max_length=4)
+    summary: Text
+    watch_for: Points = Field(default_factory=list)
 
 
 SYSTEM = """You are Argus, the Market Analyst in MintVyuha, a trading assistant for Indian equities.

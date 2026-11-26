@@ -179,10 +179,12 @@ def cmd_agents_show(args) -> None:
             for r in c.execute("SELECT agent_run_id, session, source_run_id, result, regime, llm_calls, cost_usd, reason "
                                "FROM usr.agent_runs WHERE user_id = %s ORDER BY agent_run_id", (user_id,)):
                 print(f"{r[0]:<4} {r[1]}  {r[2] or '-':<4} {r[3] or 'running':<8} {r[4] or '-':<16} {r[5]:<6} "
-                      f"{r[6]:<9.6f} {(r[7] or '')[:90]}")
+                      f"{r[6]:<9.6f} {' '.join((r[7] or '').split())[:110]}")
             return
         steps = c.execute("SELECT seq, agent, kind, name, input, output, ms FROM usr.agent_steps "
                           "WHERE user_id = %s AND agent_run_id = %s ORDER BY seq", (user_id, args.id)).fetchall()
+    if not steps:
+        raise SystemExit(f"{args.user} has no agent run {args.id}; list them with: agents-show --user {args.user}")
     for seq, agent, kind, name, given, got, ms in steps:
         print(f"\n[{seq}] {agent} / {kind} / {name}  ({ms} ms)")
         if kind == "llm":                                 # the prompt is long: show the answer

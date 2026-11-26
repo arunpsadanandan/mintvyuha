@@ -7,11 +7,11 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Any, TypeVar
+from typing import Annotated, Any, TypeVar
 
 import pandas as pd
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, BeforeValidator, ValidationError
 
 from mintvyuha.agents import llm
 from mintvyuha.config import AGENTS, PATHS
@@ -21,6 +21,15 @@ from mintvyuha.tools import base as tools
 from mintvyuha.tools.base import ToolContext, to_plain
 
 T = TypeVar("T", bound=BaseModel)
+
+
+def _cut(limit: int):
+    return BeforeValidator(lambda v: v[:limit] if isinstance(v, (str, list)) else v)
+
+
+# Free text and lists from a model are shortened to fit, never refused: a long answer is not a wrong answer.
+Text = Annotated[str, _cut(1200)]
+Points = Annotated[list[str], _cut(8)]
 CLOSE = pd.Timedelta(hours=15, minutes=30)
 
 
@@ -108,7 +117,8 @@ class AgentRun:
             parsed = schema(**llm.json_from(reply.text))
         except (ValueError, ValidationError, TypeError) as exc:
             self.log(agent, "llm", name, {"messages": full}, {"text": reply.text, "error": "not valid"}, ms)
-            raise Hold(f"{agent}'s answer could not be read as {schema.__name__}: {str(exc)[:200]}") from None
+            problem = " ".join(str(exc).split())[:200]
+            raise Hold(f"{agent}'s answer could not be read as {schema.__name__}: {problem}") from None
         self.log(agent, "llm", name, {"messages": full},
                  {"text": reply.text, "tokens": [reply.prompt_tokens, reply.completion_tokens],
                   "cost_usd": reply.cost_usd, "provider": reply.provider}, ms)
