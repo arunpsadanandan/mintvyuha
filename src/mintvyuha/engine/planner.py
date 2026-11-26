@@ -41,13 +41,16 @@ def round_to_tick(price: float, tick: float) -> float:
     return round(round(price / tick) * tick, 2)
 
 
-def build_plans(setups: list[Setup], s: HorizonSettings,
-                open_symbols: frozenset[str] = frozenset()) -> tuple[list[Plan], dict]:
+def build_plans(setups: list[Setup], s: HorizonSettings, open_symbols: frozenset[str] = frozenset(),
+                quotas: dict[str, float] | None = None) -> tuple[list[Plan], dict]:
     """Filter, rank and size (PLN-053 to PLN-056): the result is the session's ranked watch-list.
 
     Cash, position and entry limits are NOT applied here. They are checked by the gate at the moment
     an order is about to be placed (engine/gate.py), so capital is never reserved for a plan that
     may not trigger. Also returns a funnel: how many setups survived each step, and why others dropped.
+
+    `quotas`: strategy key -> the capital allotted to that strategy. Risk and position size are worked
+    out on the strategy's own quota (PLN-091). Without it, each strategy is sized on the whole capital.
     """
     funnel = {"setups": len(setups)}
     dropped: list[tuple[str, str]] = []
@@ -84,8 +87,9 @@ def build_plans(setups: list[Setup], s: HorizonSettings,
         if risk <= 0:
             dropped.append((x.symbol, "entry equals stop after rounding"))
             continue
-        by_risk = math.floor(s.capital * s.risk_per_trade_pct / 100 / risk)
-        by_size = math.floor(s.capital * s.max_position_pct / 100 / entry)
+        quota = (quotas or {}).get(x.strategy_key, s.capital)
+        by_risk = math.floor(quota * s.risk_per_trade_pct / 100 / risk)
+        by_size = math.floor(quota * s.max_position_pct / 100 / entry)
         qty = min(by_risk, by_size)
         if qty < 1:
             dropped.append((x.symbol, "quantity is zero"))

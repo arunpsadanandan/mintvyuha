@@ -58,6 +58,11 @@ def _one_trade() -> Simulator:
     sim.run_session("2026-09-01", [plan], {"AAA": bars("2026-09-01", [(101, 101.2, 99.9, 100.5), (100.5, 103.5, 100.4, 103.4)])},
                     {"AAA": (103.4, 1.0)})
     sim.run_session("2026-09-02", [], {"AAA": bars("2026-09-02", [(103, 103.2, 101.0, 101.2)])}, {"AAA": (101.2, 1.0)})
+    # then the strategy loses enough elsewhere to hit its drawdown stop, and its next plan is frozen
+    sim._book(KEY)["realised"] -= 200_000.0
+    sim._after_close("2026-09-03", {})
+    frozen = Plan("BBB", KEY, "swing", "1D", "long", 50.0, 49.0, 52.0, 10, 1.0, 7.0, 1, None)
+    sim.run_session("2026-09-04", [frozen], {}, {})
     return sim
 
 
@@ -92,7 +97,10 @@ def test_a_run_is_saved_whole_and_only_its_owner_sees_it(ids):
                                 started_at=datetime.now(timezone.utc), sim=sim)
     with user_session(uid) as c:
         count = lambda t: c.execute(f"SELECT count(*) FROM {t} WHERE run_id = %s", (run_id,)).fetchone()[0]
-        assert (count("usr.plans"), count("usr.positions"), count("usr.orders")) == (1, 1, 2)
+        assert (count("usr.plans"), count("usr.positions"), count("usr.orders")) == (2, 1, 2)
+        assert c.execute("SELECT status FROM usr.plans WHERE run_id = %s AND symbol = 'BBB'", (run_id,)).fetchone()[0] == "frozen"
+        stops = c.execute("SELECT kind, decided_by, session::text FROM usr.strategy_stops WHERE run_id = %s", (run_id,)).fetchall()
+        assert stops == [("stop", "rule", "2026-09-03")]                 # the stop is recorded once, as an event
         status, reason, pnl_r = c.execute(
             "SELECT status, exit_reason, pnl_r FROM usr.positions WHERE run_id = %s", (run_id,)).fetchone()
         assert (status, reason) == ("closed", "stop") and float(pnl_r) == pytest.approx(sim.closed[0].pnl_r, abs=1e-3)
@@ -104,3 +112,4 @@ def test_a_run_is_saved_whole_and_only_its_owner_sees_it(ids):
     with user_session(other) as c:
         assert c.execute("SELECT count(*) FROM usr.runs").fetchone()[0] == 0
         assert c.execute("SELECT count(*) FROM usr.positions").fetchone()[0] == 0
+        assert c.execute("SELECT count(*) FROM usr.strategy_stops").fetchone()[0] == 0

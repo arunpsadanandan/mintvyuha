@@ -54,7 +54,7 @@ def close_and_atr(daily: pd.DataFrame, session, period: int = 14) -> tuple[float
 
 
 def run_backtest(conn, strategy_key: str, horizon: str, s: HorizonSettings, params: dict[str, Any],
-                 date_from, date_to, workers: int = 4,
+                 date_from, date_to, workers: int = 4, drawdown_stop: bool = True,
                  say: Callable[[str], None] = print) -> tuple[Simulator, dict]:
     strategy = registry.get(strategy_key)
     needs = strategy.timeframes(horizon, params)
@@ -81,10 +81,11 @@ def run_backtest(conn, strategy_key: str, horizon: str, s: HorizonSettings, para
             for i, setups in found.items():
                 by_session[i].extend(setups)
 
-    sim = Simulator(s)
+    quotas = {strategy_key: s.capital}            # one strategy: its quota is the whole horizon capital
+    sim = Simulator(s, quotas, drawdown_stop)
     funnels = []
     for i, session in enumerate(sessions):
-        plans, funnel = build_plans(by_session[i], s, open_symbols=frozenset(sim.open))
+        plans, funnel = build_plans(by_session[i], s, open_symbols=frozenset(sim.open), quotas=quotas)
         funnel.pop("dropped")
         funnels.append({"session": str(session), **funnel})
         symbols = sorted({p.symbol for p in plans} | set(sim.open))
@@ -95,6 +96,8 @@ def run_backtest(conn, strategy_key: str, horizon: str, s: HorizonSettings, para
             if pair:
                 closes[sym] = pair
         sim.run_session(session, plans, intraday, closes)
+        frozen = (" ACCOUNT FROZEN" if sim.account["frozen"]
+                  else " FROZEN" if sim.strategies.get(strategy_key, {}).get("frozen") else "")
         say(f"{session}  watch-list {len(plans):3d}  open {len(sim.open):2d}  closed {len(sim.closed):3d}  "
-            f"equity {sim.equity_curve[-1][1]:,.0f}")
+            f"equity {sim.equity_curve[-1][1]:,.0f}{frozen}")
     return sim, {"sessions": [str(d) for d in sessions], "funnels": funnels}

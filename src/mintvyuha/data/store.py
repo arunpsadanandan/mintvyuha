@@ -137,4 +137,10 @@ def save_run(c, user_id: int, *, kind: str, horizon: str, strategy_key: str, str
             (user_id, run_id, plan_ids[id(o["plan"])], position_ids.get(id(o["plan"])), o["ts"], o["symbol"],
              o["side"], o["order_type"], o["qty"], None if o["price"] is None else float(o["price"]),
              None if o["fill_price"] is None else float(o["fill_price"]), o["status"], o["source"], o["note"]))
+    for e in sim.stop_events:                         # each drawdown stop and resume, once (PLN-098)
+        c.execute(
+            "INSERT INTO usr.strategy_stops (user_id, run_id, strategy_key, horizon, session, kind, decided_by, "
+            "equity, reference, note) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (user_id, run_id, e["strategy_key"], horizon, e["session"], e["kind"], e["by"], e["equity"],
+             e["reference"], e["note"]))
     return run_id

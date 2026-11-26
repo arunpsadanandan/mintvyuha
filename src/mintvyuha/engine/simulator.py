@@ -15,6 +15,7 @@ from mintvyuha.engine.gate import check_entry
 from mintvyuha.engine.planner import Plan
 from mintvyuha.engine.settings import HorizonSettings
 
+ACCOUNT = "(account)"       # the name under which whole-account stops are logged
 EXIT_ORDER = {"stop": ("sl_m", "trailing_stop"), "target": ("limit", "target"), "max_holding": ("market", "max_holding")}
 
 
@@ -42,22 +43,35 @@ class Position:
 
 
 class Simulator:
-    def __init__(self, s: HorizonSettings):
+    def __init__(self, s: HorizonSettings, quotas: dict[str, float] | None = None, drawdown_stop: bool = True):
         self.s = s
+        self.quotas = quotas or {}            # strategy key -> capital allotted to it
+        self.drawdown_stop = drawdown_stop    # False = the stop is switched off for this run
+        self.strategies: dict[str, dict] = {} # per-strategy book: quota, reference, realised P&L, frozen or not
+        self.stop_events: list[dict] = []     # every stop and every resume, once each
+        # the outer limit on the whole account: only its owner can lift it
+        self.account = {"reference": s.capital, "equity": s.capital, "frozen": False, "stopped_on": None}
         self.cash = s.capital
         self.open: dict[str, Position] = {}
         self.closed: list[Position] = []
         self.orders: list[dict] = []
         self.plan_log: list[dict] = []        # every plan of every session with what became of it
         self.equity_curve: list[tuple[Any, float]] = []
-        self.halted = False                   # drawdown stop reached: no new entries
 
     # ------------------------------------------------------------------ one session
     def run_session(self, session, plans: list[Plan], intraday: dict[str, pd.DataFrame],
                     closes: dict[str, tuple[float, float]]) -> None:
         """`intraday`: symbol -> that session's price bars. `closes`: symbol -> (daily close, daily ATR)."""
-        pending = {p.symbol: p for p in plans}
-        outcome = {p.symbol: ["not_triggered", None] for p in plans}
+        pending, outcome = {}, {}
+        for p in plans:
+            book = self._book(p.strategy_key)
+            if self.account["frozen"]:        # the outer limit freezes every strategy
+                outcome[p.symbol] = ["frozen", f"account frozen by its limit on {self.account['stopped_on']}"]
+            elif book["frozen"]:              # frozen strategies are not armed at all; nothing is sent to the gate
+                outcome[p.symbol] = ["frozen", f"strategy frozen by its drawdown stop on {book['stopped_on']}"]
+            else:
+                pending[p.symbol] = p
+                outcome[p.symbol] = ["not_triggered", None]
         rank = {p.symbol: p.rank for p in plans}
         entries_today = 0
 
@@ -97,7 +111,8 @@ class Simulator:
         if beyond_stop:
             return "opened beyond the stop"                   # gap rule: never enter a trade already wrong
         return check_entry(plan.qty * price, self.s, cash=self.cash, open_count=len(self.open),
-                           entries_today=entries_today, halted=self.halted)
+                           entries_today=entries_today,
+                           frozen=self.account["frozen"] or self._book(plan.strategy_key)["frozen"])
 
     def _enter(self, plan: Plan, price: float, bar) -> None:
         cost = broker.charges(plan.qty * price, self.s)
@@ -132,6 +147,7 @@ class Simulator:
         pos.charges += cost
         pos.status, pos.exit_price, pos.exit_ts, pos.exit_reason = "closed", price, ts, reason
         pos.pnl = gross - pos.charges
+        self._book(pos.plan.strategy_key)["realised"] += pos.pnl
         pos.pnl_r = sign * (price - pos.entry_price) / pos.r
         order_type, source = EXIT_ORDER[reason]
         self._order(ts, pos.plan, "sell" if pos.direction == "long" else "buy", order_type, price, price,
@@ -139,10 +155,19 @@ class Simulator:
         del self.open[pos.symbol]
         self.closed.append(pos)
 
+    def _book(self, key: str) -> dict:
+        """The running account of one strategy: its quota, its results and whether it is frozen."""
+        if key not in self.strategies:
+            quota = self.quotas.get(key, self.s.capital)
+            self.strategies[key] = {"quota": quota, "reference": quota, "realised": 0.0, "equity": quota,
+                                    "frozen": False, "stopped_on": None}
+        return self.strategies[key]
+
     def _after_close(self, session, closes: dict[str, tuple[float, float]]) -> None:
-        """Once a day after the close: holding limit, swing trailing stop, equity and drawdown stop."""
+        """Once a day after the close: holding limit, swing trailing stop, equity, and each strategy's drawdown stop."""
         close_ts = pd.Timestamp(session).tz_localize("Asia/Kolkata") + pd.Timedelta(hours=15, minutes=30)
         equity = self.cash
+        unrealised: dict[str, float] = {}
         for pos in list(self.open.values()):
             pos.sessions_held += 1
             close, atr = closes.get(pos.symbol, (pos.entry_price, 0.0))
@@ -157,10 +182,64 @@ class Simulator:
                                        "reason": "ATR trail after the close"})
                     pos.stop = stop
             sign = 1 if pos.direction == "long" else -1
-            equity += pos.qty * pos.entry_price + sign * (close - pos.entry_price) * pos.qty
+            gain = sign * (close - pos.entry_price) * pos.qty
+            equity += pos.qty * pos.entry_price + gain
+            key = pos.plan.strategy_key
+            unrealised[key] = unrealised.get(key, 0.0) + gain - pos.charges    # entry charges are already spent
         self.equity_curve.append((session, equity))
-        if equity <= self.s.capital * (1 - self.s.drawdown_stop_pct / 100):
-            self.halted = True
+        for key, book in self.strategies.items():
+            book["equity"] = book["quota"] + book["realised"] + unrealised.get(key, 0.0)
+            self._check_stop(session, key, book)
+        self.account["equity"] = equity
+        self._check_account_stop(session)
+
+    def _check_account_stop(self, session) -> None:
+        """Outer limit on the whole account (FSD PLN-104). It never lifts by itself, and agents cannot lift it."""
+        a = self.account
+        line = a["reference"] * (1 - self.s.account_stop_pct / 100)
+        if self.drawdown_stop and not a["frozen"] and a["equity"] <= line:
+            a["frozen"], a["stopped_on"] = True, session
+            self._stop_event(session, ACCOUNT, "stop", "rule", a, f"account equity at or below the line of {line:,.0f}")
+
+    def resume_account(self, session, by: str, note: str = "") -> bool:
+        """Resume by the owner only. Not allowed on the stop day; resets the reference to current equity."""
+        a = self.account
+        if not a["frozen"] or session == a["stopped_on"]:
+            return False
+        a["frozen"], a["reference"] = False, a["equity"]
+        self._stop_event(session, ACCOUNT, "resume", by, a, note or "reference reset to current equity")
+        return True
+
+    def _check_stop(self, session, key: str, book: dict) -> None:
+        """Drawdown stop of ONE strategy (FSD PLN-090 to PLN-099). Open positions are never touched by it."""
+        if not self.drawdown_stop:
+            return
+        line = book["reference"] * (1 - self.s.drawdown_stop_pct / 100)
+        if not book["frozen"]:
+            if book["equity"] <= line:
+                book["frozen"], book["stopped_on"] = True, session
+                self._stop_event(session, key, "stop", "rule", book, f"equity at or below the line of {line:,.0f}")
+        elif session != book["stopped_on"]:
+            # The session after the stop is the cool-off: nothing resumes before its close.
+            recovered = line + book["reference"] * self.s.recovery_margin_pct / 100
+            if book["equity"] >= recovered:
+                book["frozen"] = False
+                self._stop_event(session, key, "resume", "equity recovery", book,
+                                 f"equity back above {recovered:,.0f}; the reference is unchanged")
+
+    def resume(self, session, key: str, by: str, note: str = "") -> bool:
+        """Resume by the agents or by the trader. Not allowed on the stop day; resets the reference to current equity."""
+        book = self._book(key)
+        if not book["frozen"] or session == book["stopped_on"]:
+            return False
+        book["frozen"], book["reference"] = False, book["equity"]
+        self._stop_event(session, key, "resume", by, book, note or "reference reset to current equity")
+        return True
+
+    def _stop_event(self, session, key: str, kind: str, by: str, book: dict, note: str) -> None:
+        self.stop_events.append({"session": session, "strategy_key": key, "kind": kind, "by": by,
+                                 "equity": round(book["equity"], 2), "reference": round(book["reference"], 2),
+                                 "note": note})
 
     def _order(self, ts, plan: Plan, side, order_type, price, fill_price, status, source, note) -> None:
         self.orders.append({"ts": ts, "plan": plan, "symbol": plan.symbol, "side": side, "order_type": order_type,
@@ -194,5 +273,9 @@ class Simulator:
             "max_drawdown_pct": round(drawdown, 2),
             "exit_reasons": reasons,
             "entries_rejected": sum(1 for o in self.orders if o["status"] == "rejected"),
-            "halted": self.halted,
+            "drawdown_stop": "on" if self.drawdown_stop else "off",
+            "drawdown_events": [{**e, "session": str(e["session"])} for e in self.stop_events],
+            "strategies": {k: {"quota": b["quota"], "equity": round(b["equity"], 2), "frozen": b["frozen"]}
+                           for k, b in self.strategies.items()},
+            "account": {"reference": round(self.account["reference"], 2), "frozen": self.account["frozen"]},
         }

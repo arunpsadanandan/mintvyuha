@@ -89,12 +89,110 @@ def test_position_is_closed_at_the_holding_limit():
     assert (trade.exit_reason, trade.sessions_held) == ("max_holding", 2)
 
 
-def test_drawdown_stop_halts_new_entries():
-    sim = Simulator(replace(SWING, capital=20_000.0, drawdown_stop_pct=1.0, max_position_pct=100.0))
-    sim.run_session(DAY1, [plan()], {"AAA": bars(DAY1, [(100.5, 100.8, 97.5, 97.8)])}, {})     # loses about 220
-    assert sim.halted
-    sim.run_session(DAY2, [plan("BBB")], {"BBB": bars(DAY2, [(100.2, 100.5, 99.9, 100.1)])}, {})
-    assert sim.plan_log[-1]["status_reason"] == "drawdown stop reached"
+# ---- drawdown stop, per strategy (FSD PLN-090 to PLN-099) ----
+# Capital 20,000 and a 10% stop: the line is 18,000. Each losing trade below costs about 2,100.
+SMALL = replace(SWING, capital=20_000.0, max_position_pct=100.0, max_new_entries=10)
+LOSER = [(100.5, 100.8, 79.0, 79.5)]          # enters at 100 and is stopped at 80 on the same bar
+FLAT = [(100.2, 100.5, 99.9, 100.1)]          # enters at 100 and goes nowhere
+
+
+def lose(sim, day, symbol="AAA", key="any_strategy"):
+    p = Plan(symbol, key, "swing", "1D", "long", 100.0, 80.0, 140.0, 100, 20.0, 8.0, 1, None)
+    sim.run_session(day, [p], {symbol: bars(day, LOSER)}, {})
+
+
+def test_stop_freezes_the_strategy_and_its_plans_are_not_sent_to_the_gate():
+    sim = Simulator(SMALL)
+    lose(sim, DAY1)                                             # equity about 17,960: below the line
+    assert sim.strategies["any_strategy"]["frozen"]
+    assert [(e["kind"], e["by"]) for e in sim.stop_events] == [("stop", "rule")]
+    sim.run_session(DAY2, [plan("BBB")], {"BBB": bars(DAY2, FLAT)}, {})
+    assert sim.plan_log[-1]["status"] == "frozen" and "drawdown stop" in sim.plan_log[-1]["status_reason"]
+    assert sim.summary()["entries_rejected"] == 0              # no pile of rejected orders: recorded once, as an event
+    assert len(sim.stop_events) == 1
+
+
+def test_open_positions_are_kept_when_their_strategy_is_frozen():
+    sim = Simulator(replace(SMALL, capital=40_000.0))
+    sim.run_session(DAY1, [plan("KEEP", qty=10)], {"KEEP": bars(DAY1, FLAT)}, {"KEEP": (100.1, 1.0)})
+    sim.strategies["any_strategy"]["realised"] = -5_000.0       # as if earlier trades had lost 5,000
+    sim.run_session(DAY2, [], {"KEEP": bars(DAY2, FLAT)}, {"KEEP": (100.1, 1.0)})
+    assert sim.strategies["any_strategy"]["frozen"] and "KEEP" in sim.open      # frozen, yet still held and managed
+
+
+def test_only_the_losing_strategy_is_frozen():
+    sim = Simulator(replace(SMALL, capital=40_000.0), quotas={"loser": 20_000.0, "other": 20_000.0})
+    lose(sim, DAY1, key="loser")
+    other = Plan("BBB", "other", "swing", "1D", "long", 100.0, 98.0, 104.0, 100, 2.0, 8.0, 1, None)
+    sim.run_session(DAY2, [other], {"BBB": bars(DAY2, FLAT)}, {"BBB": (100.1, 1.0)})
+    assert sim.strategies["loser"]["frozen"] and not sim.strategies["other"]["frozen"]
+    assert sim.plan_log[-1]["status"] == "entered"
+
+
+def test_equity_recovery_resumes_only_after_the_cool_off_session_and_with_the_margin():
+    sim = Simulator(SMALL)
+    book = sim._book("any_strategy")
+    book["realised"] = -2_100.0                                  # equity 17,900: below the line of 18,000
+    sim._after_close(DAY1, {})
+    assert book["frozen"] and book["stopped_on"] == DAY1
+    book["realised"] = -1_900.0                                  # 18,100: above the line, but inside the 2% margin
+    sim._after_close(DAY2, {})
+    assert book["frozen"]
+    book["realised"] = -1_500.0                                  # 18,500: above line + 2% of 20,000 = 18,400
+    sim._after_close(DAY3, {})
+    assert not book["frozen"] and book["reference"] == 20_000.0  # resumed by itself; the reference is unchanged
+    assert [(e["kind"], e["by"]) for e in sim.stop_events] == [("stop", "rule"), ("resume", "equity recovery")]
+
+
+def test_recovery_on_the_stop_day_itself_does_not_resume():
+    sim = Simulator(SMALL)
+    book = sim._book("any_strategy")
+    book["realised"] = -2_100.0
+    sim._after_close(DAY1, {})
+    book["realised"] = 0.0
+    sim._check_stop(DAY1, "any_strategy", book)                  # same day: nothing can lift it
+    assert book["frozen"]
+
+
+def test_agent_or_trader_resume_resets_the_reference_and_not_on_the_stop_day():
+    sim = Simulator(SMALL)
+    book = sim._book("any_strategy")
+    book["realised"] = -2_100.0
+    sim._after_close(DAY1, {})
+    assert not sim.resume(DAY1, "any_strategy", by="arun")       # refused on the stop day
+    sim._after_close(DAY2, {})                                   # the cool-off session passes
+    assert sim.resume(DAY2, "any_strategy", by="Athena", note="losses traced to one results-day gap")
+    assert not book["frozen"] and book["reference"] == pytest.approx(17_900.0)
+    # the new line is 10% below 17,900 = 16,110: a further small loss does not re-freeze
+    book["realised"] = -2_500.0
+    sim._after_close(DAY3, {})
+    assert not book["frozen"]
+    assert sim.stop_events[-1]["by"] == "Athena"
+
+
+def test_account_limit_freezes_every_strategy_and_only_the_owner_lifts_it():
+    # two strategies of 20,000 each; quota stops switched far away so only the 20% account limit is in play
+    wide = replace(SMALL, capital=40_000.0, drawdown_stop_pct=90.0)
+    sim = Simulator(wide, quotas={"one": 20_000.0, "two": 20_000.0})
+    sim.cash -= 8_100.0                                          # the account as a whole has lost just over 20%
+    sim._after_close(DAY1, {})
+    assert sim.account["frozen"] and sim.stop_events[-1]["strategy_key"] == "(account)"
+    two = Plan("BBB", "two", "swing", "1D", "long", 100.0, 98.0, 104.0, 10, 2.0, 8.0, 1, None)
+    sim.run_session(DAY2, [two], {"BBB": bars(DAY2, FLAT)}, {})
+    assert sim.plan_log[-1]["status"] == "frozen" and "account frozen" in sim.plan_log[-1]["status_reason"]
+    sim.cash += 8_100.0                                          # equity fully recovers ...
+    sim._after_close(DAY3, {})
+    assert sim.account["frozen"]                                 # ... but this limit never lifts by itself
+    assert not sim.resume_account(DAY1, by="arun")               # and not on the stop day
+    assert sim.resume_account(DAY3, by="arun")
+    assert not sim.account["frozen"] and sim.account["reference"] == pytest.approx(40_000.0)
+
+
+def test_stop_can_be_switched_off_for_a_run():
+    sim = Simulator(SMALL, drawdown_stop=False)
+    lose(sim, DAY1)
+    assert not sim.strategies["any_strategy"]["frozen"] and sim.stop_events == []
+    assert sim.summary()["drawdown_stop"] == "off"
 
 
 def test_summary_reports_the_run():

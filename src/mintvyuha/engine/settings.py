@@ -12,7 +12,9 @@ class HorizonSettings:
     max_position_pct: float = 10.0          # largest position, as a share of capital
     max_open_positions: int = 10
     max_new_entries: int = 5                # most new positions opened per session
-    drawdown_stop_pct: float = 10.0         # no new entries once equity is this far below capital
+    drawdown_stop_pct: float = 10.0         # a strategy is frozen when its equity is this far below its reference
+    recovery_margin_pct: float = 2.0        # it resumes by itself only after recovering this far above the line
+    account_stop_pct: float = 20.0          # the whole account is frozen this far below its reference; owner lifts it
     # universe (PLN-013 to PLN-015)
     min_price: float = 50.0
     min_turnover: float = 50_000_000.0      # 5 crore rupees: average daily value traded over 20 sessions
