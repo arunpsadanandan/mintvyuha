@@ -238,9 +238,19 @@ def test_unclear_or_uncited_findings_end_in_hold(world, small):
 
 def test_the_step_limit_ends_in_hold(world, small, monkeypatch):
     monkeypatch.setitem(AGENTS, "clio_max_steps", 2)
-    script(REGIME, LOOK, LOOK)
+    script(REGIME, LOOK, LOOK, LOOK)                                 # still asking for a tool when told to conclude
     out = run_agents(world.owner, "swing", SESSION, world.run)
-    assert out["result"] == "hold" and "limit of 2 steps" in out["reason"] and out["llm_calls"] == 3
+    assert out["result"] == "hold" and "limit of 2 steps" in out["reason"] and out["llm_calls"] == 4
+
+
+def test_out_of_steps_clio_is_asked_once_to_conclude(world, small, monkeypatch):
+    monkeypatch.setitem(AGENTS, "clio_max_steps", 2)
+    script(REGIME, LOOK, LOOK, finding(world.trade_ids), L1, L2)
+    out = run_agents(world.owner, "swing", SESSION, world.run)
+    assert out["result"] == "finding" and out["llm_calls"] == 6
+    names = [r[0] for r in rows(world.owner, "SELECT name FROM usr.agent_steps WHERE agent_run_id = %s AND kind = 'llm' "
+                                             "ORDER BY seq", out["agent_run_id"])]
+    assert names[1:4] == ["review step 1", "review step 2", "review conclusion"]
 
 
 def test_a_regime_change_pauses_tuning_and_asks_the_user(world, small):

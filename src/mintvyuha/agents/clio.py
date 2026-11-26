@@ -117,6 +117,10 @@ TOOLS:
 """
 
 
+CONCLUDE = ("You have no steps left and may not call a tool. Give your finding now, from what you have already seen: "
+            '"action" must be null. Use the pattern unclear if the evidence does not support one of the others.')
+
+
 def review(run: AgentRun, card: dict, slice_trades: list[dict], faults: list[dict], regime: dict) -> dict:
     """Thought / Action / Observation until a finding or the step limit (AGT-052). The finding is then checked in code."""
     max_steps = AGENTS["clio_max_steps"]
@@ -131,6 +135,11 @@ def review(run: AgentRun, card: dict, slice_trades: list[dict], faults: list[dic
     real_ids = {t["position_id"] for t in slice_trades}
     for n in range(1, max_steps + 1):
         step = run.ask("clio", f"review step {n}", system, messages, Step)
+        if step.finding is None and n == max_steps:           # out of steps: one last request to conclude, no tool
+            messages += [{"role": "assistant", "content": step.model_dump_json()}, {"role": "user", "content": CONCLUDE}]
+            step = run.ask("clio", "review conclusion", system, messages, Step)
+            if step.finding is None:
+                raise Hold(f"Clio reached its limit of {max_steps} steps without a finding")
         if step.finding is not None:
             f = step.finding
             if f.pattern == "unclear":
@@ -149,7 +158,8 @@ def review(run: AgentRun, card: dict, slice_trades: list[dict], faults: list[dic
         observation = json.dumps(result.get("data", result.get("error")), default=str)[:OBSERVATION_LIMIT]
         messages += [{"role": "assistant", "content": step.model_dump_json()},
                      {"role": "user", "content": f"OBSERVATION ({step.action.tool}): {observation}\n"
-                                                 f"Steps left: {max_steps - n}."}]
+                                                 + ("This was your last tool call. Your next answer must be the finding."
+                                                    if n >= max_steps - 1 else f"Steps left: {max_steps - n}.")}]
     raise Hold(f"Clio reached its limit of {max_steps} steps without a finding")
 
 
