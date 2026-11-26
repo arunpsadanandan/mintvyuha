@@ -7,9 +7,9 @@ What is code and what is the model:
 from __future__ import annotations
 
 import json
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 
 from mintvyuha.agents.gate import window_start
 from mintvyuha.agents.run import AgentRun, Hold, Points, Text
@@ -64,8 +64,21 @@ class Action(BaseModel):
     args: dict = Field(default_factory=dict)
 
 
+PATTERNS = ("data_fault", "market_event", "regime", "threshold", "unclear")
+
+
+def _label(value):
+    """A model sometimes writes "threshold: stops too tight". The label is the allowed word it starts with."""
+    if isinstance(value, str):
+        text = value.strip().lower().replace(" ", "_")
+        for pattern in PATTERNS:
+            if text.startswith(pattern):
+                return pattern
+    return value
+
+
 class Finding(BaseModel):
-    pattern: Literal["data_fault", "market_event", "regime", "threshold", "unclear"]
+    pattern: Annotated[Literal["data_fault", "market_event", "regime", "threshold", "unclear"], BeforeValidator(_label)]
     summary: Text
     evidence: Points = Field(default_factory=list)
     trade_ids: list[int] = Field(default_factory=list)
@@ -94,6 +107,8 @@ Diagnose in this fixed order and stop at the first that explains the losses:
 Use "unclear" when the evidence does not support any of these. Do not guess.
 
 Rules:
+- "pattern" is exactly one of the five words above and nothing else. Detail belongs in "summary".
+- The data-fault check has already been run for you; its result is in the first message. Do not call it again.
 - trade_ids must be position_id values from the slice trades you were given. Never invent IDs.
 - evidence items are short facts with numbers, each one checkable from the data you saw.
 - You may call only the tools listed. You cannot change anything.

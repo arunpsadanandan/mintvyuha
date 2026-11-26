@@ -117,3 +117,10 @@ def test_a_long_answer_is_shortened_not_refused():
     step = Step(thought="x" * 5000, finding={"pattern": "threshold", "summary": "y" * 5000,
                                              "evidence": [str(i) for i in range(20)], "trade_ids": [1]})
     assert len(step.thought) == 1200 and len(step.finding.summary) == 1200 and len(step.finding.evidence) == 8
+
+
+def test_a_label_with_extra_words_is_read_as_its_label_and_an_unknown_one_is_refused():
+    read = lambda p: Step(thought="x", finding={"pattern": p, "summary": "s", "trade_ids": [1]}).finding.pattern
+    assert read("threshold: stop distance too tight") == "threshold" and read("Market Event") == "market_event"
+    with pytest.raises(ValidationError):
+        read("probably the stops")

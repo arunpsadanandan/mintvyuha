@@ -35,7 +35,8 @@ def _openrouter(messages: list[dict]) -> Reply:
     if not OPENROUTER_API_KEY:
         raise LLMFailed("OPENROUTER_API_KEY is not set in .env")
     from openai import OpenAI
-    client = OpenAI(base_url=LLM["base_url"], api_key=OPENROUTER_API_KEY, timeout=LLM["timeout_seconds"], max_retries=0)
+    client = OpenAI(base_url=LLM["base_url"], api_key=OPENROUTER_API_KEY, timeout=LLM["timeout_seconds"],
+                    max_retries=1)     # one retry on a dropped connection, then Hold (the rule tools follow, AGT-012)
     try:
         r = client.chat.completions.create(
             model=LLM["model"], temperature=LLM.get("temperature", 0.0), messages=messages,
