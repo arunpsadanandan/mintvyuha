@@ -23,13 +23,13 @@
   <div class="tile"><div class="l">Current value</div><div class="v">{{ tiles.value | inr }}</div><div class="d">at the close of {{ run.date_to }}</div></div>
   <div class="tile"><div class="l">Unrealised P&amp;L</div><div class="v {{ 'pos' if tiles.pnl >= 0 else 'neg' }}">{{ tiles.pnl | signed_inr }}</div><div class="d">{{ tiles.up }} up / {{ tiles.down }} down</div></div>
   <div class="tile"><div class="l">Day change</div><div class="v {{ 'pos' if tiles.day >= 0 else 'neg' }}">{{ tiles.day | signed_inr }}</div><div class="d">vs previous close</div></div>
-  <div class="tile"><div class="l">Available cash</div><div class="v">{{ tiles.cash | inr }}</div><div class="d">paper account</div></div>
+  <div class="tile"><div class="l">Available cash</div><div class="v">{{ tiles.cash | inr }}</div><div class="d">{{ run.horizon }} account</div></div>
   <div class="tile"><div class="l">At risk to SL</div><div class="v amb">{{ tiles.at_risk | inr }}</div><div class="d">loss if every stop is hit</div></div>
  </div>
  <div class="card">
   <div class="tw"><table><thead><tr><th>Account</th><th>Symbol</th><th>Horizon</th><th style="text-align:right">Qty</th><th style="text-align:right">Avg cost</th><th style="text-align:right">LTP</th><th style="text-align:right">Invested</th><th style="text-align:right">Value</th><th class="sorted" style="text-align:right">Unrealised<span class="s">▼</span></th><th style="text-align:right">Day</th><th>SL / TGT</th><th style="text-align:right">Days</th><th>Source</th></tr></thead><tbody>
   {% for h in holdings %}<tr>
-   <td><div class="acc2">{{ run.horizon }} account<small>paper</small></div></td><td><b>{{ h.symbol }}</b></td>
+   <td>{{ run.horizon | capitalize }} account</td><td><b>{{ h.symbol }}</b></td>
    <td><span class="tag {{ 'b' if run.horizon == 'swing' else 'a' }}">{{ run.horizon | capitalize }}</span></td>
    <td class="n">{{ h.qty }}</td><td class="n">{{ h.avg | num }}</td><td class="n">{{ h.ltp | num }}</td>
    <td class="n">{{ h.invested | inr }}</td><td class="n">{{ h.value | inr }}</td>
