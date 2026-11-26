@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MintVyuha · Sign in</title><link rel="stylesheet" href="/static/app.css"></head>
+<body class="signin">
+<form class="md login" method="post" action="/login">
+ <div class="mh"><div class="brand"><div class="logo">M</div>MintVyuha</div></div>
+ <div class="mb">
+  {% if error %}<div class="alert" style="margin:0 0 12px">{{ error }}</div>{% endif %}
+  <label>Username<input class="field" name="username" autocomplete="username" autofocus required></label>
+  <label>Password<input class="field" name="password" type="password" autocomplete="current-password" required></label>
+ </div>
+ <div class="mf"><button class="btn pri" type="submit">Sign in</button></div>
+</form>
+</body></html>

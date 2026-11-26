@@ -3,8 +3,11 @@
   catalog-publish KEY                      admin: put a registered strategy in the catalog
   backtest --user U --from D --to D        run a backtest in that user's space and store it
   runs --user U                            list that user's stored runs
+  user-password --user U                   admin: set a user's password (typed at the prompt, never shown)
+  web [--port 8100]                        start the web application on this machine only
 """
 import argparse
+import getpass
 import json
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -67,6 +70,22 @@ def cmd_runs(args) -> None:
               f"{r[8] or '-':>5}  {r[9] or '-':>9}")
 
 
+def cmd_user_password(args) -> None:
+    from mintvyuha.web import auth
+    first = getpass.getpass(f"New password for {args.user} (at least {auth.MIN_PASSWORD_LENGTH} characters): ")
+    if first != getpass.getpass("Type it again: "):
+        raise SystemExit("the two entries do not match; nothing changed")
+    with connect() as conn:
+        auth.set_password(conn, args.user, first)
+    print(f"password set for {args.user}")
+
+
+def cmd_web(args) -> None:
+    import uvicorn
+    # 127.0.0.1 only: reach it from your PC through an SSH tunnel, never directly from the internet
+    uvicorn.run("mintvyuha.web.app:app", host="127.0.0.1", port=args.port, log_level="info")
+
+
 def main(argv: list[str] | None = None) -> None:
     registry.load_plugins()
     parser = argparse.ArgumentParser(prog="mintvyuha", description=__doc__,
@@ -89,6 +108,14 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("runs", help="list a user's stored runs")
     p.add_argument("--user", required=True)
     p.set_defaults(func=cmd_runs)
+
+    p = sub.add_parser("user-password", help="admin: set a user's password")
+    p.add_argument("--user", required=True)
+    p.set_defaults(func=cmd_user_password)
+
+    p = sub.add_parser("web", help="start the web application")
+    p.add_argument("--port", type=int, default=8100)
+    p.set_defaults(func=cmd_web)
 
     args = parser.parse_args(argv)
     args.func(args)

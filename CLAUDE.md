@@ -11,7 +11,7 @@ Work on ONE build-plan step at a time.
 6. Stop after the step's done-check. The owner commits.
 
 ## Architecture
-- Layers in `src/mintvyuha/`: `data/` -> `engine/` -> `tools/` -> `agents/` -> `graph/` -> `eval/`. A layer may only import from layers before it.
+- Layers in `src/mintvyuha/`: `data/` -> `engine/` -> `tools/` -> `agents/` -> `graph/` -> `eval/` -> `web/`. A layer may only import from layers before it.
 - `strategies/<key>/` holds one plug-in strategy each. A strategy may import shared helpers from `engine/`; no file outside `strategies/<key>/` may name that key. A test enforces this.
 - Principle: the LLM proposes, deterministic code enforces. Rules, limits and data checks are code, not prompts.
 - All paths and parameters come from `settings.toml` via `mintvyuha.config`. Secrets only in `.env`.

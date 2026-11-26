@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MintVyuha · {% block title %}{% endblock %}</title>
+<link rel="stylesheet" href="/static/app.css"></head>
+<body>
+<aside class="side">
+ <div class="brand"><div class="logo">M</div>MintVyuha</div>
+ <a class="nv {{ 'on' if active == 'dashboard' }}" href="/dashboard"><span class="i">◧</span>Dashboard</a>
+ <a class="nv {{ 'on' if active == 'planners' }}" href="/planners"><span class="i">⌖</span>Planners</a>
+ <a class="nv {{ 'on' if active == 'portfolio' }}" href="/portfolio"><span class="i">▤</span>Portfolio</a>
+ <a class="nv {{ 'on' if active == 'aideck' }}" href="/aideck"><span class="i">✦</span>AI Deck</a>
+ <div class="grp">System</div>
+ <a class="nv {{ 'on' if active == 'settings' }}" href="/settings"><span class="i">⚙</span>Settings</a>
+ <div class="me"><div class="av">{{ user.display_name[0] | upper }}</div>
+  <div><div style="font-weight:600;font-size:12.5px">{{ user.display_name }}</div>
+   <div style="font-size:11px;color:var(--faint)">{{ user.role }}</div></div>
+  <form method="post" action="/logout" style="margin-left:auto"><button class="link" type="submit">Sign out</button></form>
+ </div>
+</aside>
+<div class="main">
+ <div class="bar"><h1>{% block heading %}{% endblock %}</h1><span class="sub">{% block sub %}{% endblock %}</span>
+  <div class="r"><span class="pill" style="font-family:var(--mono)">{{ clock }}</span>{% block pills %}{% endblock %}<span class="pill">PAPER</span></div></div>
+ <div class="body">{% block body %}{% endblock %}</div>
+</div>
+</body></html>

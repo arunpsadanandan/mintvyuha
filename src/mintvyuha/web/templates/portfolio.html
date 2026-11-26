@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Portfolio{% endblock %}
+{% block heading %}Portfolio{% endblock %}
+{% block sub %}{% if run %}holdings and orders · {{ run.kind }} {{ run.run_id }} · {{ run.strategy_key }} · {{ run.date_from }} to {{ run.date_to }}{% else %}no runs stored yet{% endif %}{% endblock %}
+{% block pills %}{% if run %}<span class="pill"><span class="dot amber"></span>REPLAY · run {{ run.run_id }}</span>{% endif %}{% endblock %}
+{% block body %}
+{% if not run %}
+ <div class="card"><div class="cb" style="color:var(--muted)">Nothing to show yet. Run a backtest for this user and it will appear here.</div></div>
+{% else %}
+ {% set q = '&run=' ~ run.run_id %}
+ <div class="ptabs">
+  <a class="{{ 'on' if tab == 'holdings' }}" href="?tab=holdings{{ q }}">Holdings<b>{{ holding_total }}</b></a>
+  <a class="{{ 'on' if tab == 'orders' }}" href="?tab=orders{{ q }}">Order history<b>{{ order_total | num(0) }}</b></a>
+  <form class="runpick" method="get"><input type="hidden" name="tab" value="{{ tab }}">
+   <select name="run" onchange="this.form.submit()">{% for r in runs %}
+    <option value="{{ r.run_id }}" {{ 'selected' if r.run_id == run.run_id }}>{{ r.kind }} {{ r.run_id }} · {{ r.date_from }} to {{ r.date_to }}</option>{% endfor %}
+   </select></form>
+ </div>
+
+ {% if tab == 'holdings' %}
+ <div class="r6">
+  <div class="tile"><div class="l">Invested</div><div class="v">{{ tiles.invested | inr }}</div><div class="d">{{ holding_total }} positions</div></div>
+  <div class="tile"><div class="l">Current value</div><div class="v">{{ tiles.value | inr }}</div><div class="d">at the close of {{ run.date_to }}</div></div>
+  <div class="tile"><div class="l">Unrealised P&amp;L</div><div class="v {{ 'pos' if tiles.pnl >= 0 else 'neg' }}">{{ tiles.pnl | signed_inr }}</div><div class="d">{{ tiles.up }} up / {{ tiles.down }} down</div></div>
+  <div class="tile"><div class="l">Day change</div><div class="v {{ 'pos' if tiles.day >= 0 else 'neg' }}">{{ tiles.day | signed_inr }}</div><div class="d">vs previous close</div></div>
+  <div class="tile"><div class="l">Available cash</div><div class="v">{{ tiles.cash | inr }}</div><div class="d">paper account</div></div>
+  <div class="tile"><div class="l">At risk to SL</div><div class="v amb">{{ tiles.at_risk | inr }}</div><div class="d">loss if every stop is hit</div></div>
+ </div>
+ <div class="card">
+  <div class="tw"><table><thead><tr><th>Account</th><th>Symbol</th><th>Horizon</th><th style="text-align:right">Qty</th><th style="text-align:right">Avg cost</th><th style="text-align:right">LTP</th><th style="text-align:right">Invested</th><th style="text-align:right">Value</th><th class="sorted" style="text-align:right">Unrealised<span class="s">▼</span></th><th style="text-align:right">Day</th><th>SL / TGT</th><th style="text-align:right">Days</th><th>Source</th></tr></thead><tbody>
+  {% for h in holdings %}<tr>
+   <td><div class="acc2">{{ run.horizon }} account<small>paper</small></div></td><td><b>{{ h.symbol }}</b></td>
+   <td><span class="tag {{ 'b' if run.horizon == 'swing' else 'a' }}">{{ run.horizon | capitalize }}</span></td>
+   <td class="n">{{ h.qty }}</td><td class="n">{{ h.avg | num }}</td><td class="n">{{ h.ltp | num }}</td>
+   <td class="n">{{ h.invested | inr }}</td><td class="n">{{ h.value | inr }}</td>
+   <td class="n {{ 'pos' if h.pnl >= 0 else 'neg' }}">{{ h.pnl | signed_inr }} <span style="color:var(--faint)">{{ '%.1f' | format(h.pnl_pct) }}%</span></td>
+   <td class="n {{ 'pos' if h.day_pct >= 0 else 'neg' }}">{{ '%+.2f' | format(h.day_pct) }}%</td>
+   <td class="m" style="color:var(--muted)">{{ h.stop | num }} / {{ h.target | num }}</td><td class="n">{{ h.days }}</td>
+   <td><span class="tag g">plan</span></td></tr>
+  {% else %}<tr><td colspan="13" style="color:var(--muted)">No open positions at the end of this run.</td></tr>{% endfor %}
+  </tbody></table></div>
+  <div class="foot">Showing <b style="color:var(--text)">{{ holdings | length }}</b> of {{ holding_total }} · sorted by unrealised P&amp;L ▼ · selling is disabled while a run is shown</div>
+ </div>
+
+ {% else %}
+ <div class="r6">
+  <div class="tile"><div class="l">Orders</div><div class="v">{{ order_tiles.total | num(0) }}</div><div class="d">in this run</div></div>
+  <div class="tile"><div class="l">Filled</div><div class="v pos">{{ order_tiles.filled | num(0) }}</div><div class="d">{{ '%.1f' | format(order_tiles.fill_rate) }}% fill rate</div></div>
+  <div class="tile"><div class="l">Open / pending</div><div class="v acc">{{ order_tiles.open }}</div><div class="d">at the end of the run</div></div>
+  <div class="tile"><div class="l">Rejected</div><div class="v down">{{ order_tiles.rejected }}</div><div class="d">by the risk and quota gate</div></div>
+  <div class="tile"><div class="l">Cancelled</div><div class="v" style="color:var(--muted)">{{ order_tiles.cancelled }}</div><div class="d">stale entries</div></div>
+  <div class="tile"><div class="l">Avg slippage</div><div class="v">{{ '%.2f' | format(order_tiles.slippage) }}%</div><div class="d">fill against order price</div></div>
+ </div>
+ <div class="card">
+  <div class="tw"><table><thead><tr><th class="sorted">Time<span class="s">▼</span></th><th>Order ID</th><th>Symbol</th><th>Side</th><th>Type</th><th style="text-align:right">Qty</th><th style="text-align:right">Price</th><th style="text-align:right">Avg fill</th><th>Status</th><th>Source</th><th>Note</th></tr></thead><tbody>
+  {% for o in orders %}<tr>
+   <td class="m">{{ o.ts | ist('%d %b %H:%M') }}</td><td class="m" style="color:var(--muted)">{{ o.order_id }}</td><td><b>{{ o.symbol }}</b></td>
+   <td><span class="side-b {{ 'buy' if o.side == 'buy' else 'sel' }}">{{ o.side | upper }}</span></td><td class="m">{{ o.order_type | upper | replace('_', '-') }}</td>
+   <td class="n">{{ o.qty }}</td><td class="n">{{ o.price | num if o.price is not none else '—' }}</td><td class="n">{{ o.fill_price | num if o.fill_price is not none else '—' }}</td>
+   <td><span class="st {{ {'filled': 'f', 'rejected': 'r', 'cancelled': 'c', 'open': 'o'}[o.status] }}">{{ o.status }}</span></td>
+   <td><span class="tag">{{ o.source | replace('_', ' ') }}</span></td><td style="color:var(--muted)">{{ o.note or '' }}</td></tr>
+  {% else %}<tr><td colspan="11" style="color:var(--muted)">No orders in this run.</td></tr>{% endfor %}
+  </tbody></table></div>
+  <div class="foot">Showing <b style="color:var(--text)">{{ offset + 1 if orders else 0 }}–{{ offset + (orders | length) }}</b> of {{ order_total | num(0) }} · newest first
+   {% if offset + page_size < order_total %}<a class="btn" href="?tab=orders{{ q }}&offset={{ offset + page_size }}">Load next {{ [page_size, order_total - offset - page_size] | min }} ↓</a>{% endif %}
+   {% if offset > 0 %}<a class="btn" style="margin-left:8px" href="?tab=orders{{ q }}&offset={{ [0, offset - page_size] | max }}">↑ Previous</a>{% endif %}</div>
+ </div>
+ {% endif %}
+{% endif %}
+{% endblock %}

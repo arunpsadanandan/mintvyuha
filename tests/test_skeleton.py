@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-LAYERS = ["data", "engine", "strategies", "tools", "agents", "graph", "eval"]
+LAYERS = ["data", "engine", "strategies", "tools", "agents", "graph", "eval", "web"]
 SRC = Path(__file__).resolve().parents[1] / "src" / "mintvyuha"
 
 
