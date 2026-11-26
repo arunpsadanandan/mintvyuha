@@ -108,6 +108,7 @@ Use "unclear" when the evidence does not support any of these. Do not guess.
 
 Rules:
 - "pattern" is exactly one of the five words above and nothing else. Detail belongs in "summary".
+- Keep "thought" under 80 words and "summary" under 120. Inside text values never use double quotes or line breaks.
 - The data-fault check has already been run for you; its result is in the first message. Do not call it again.
 - trade_ids must be position_id values from the slice trades you were given. Never invent IDs.
 - evidence items are short facts with numbers, each one checkable from the data you saw.

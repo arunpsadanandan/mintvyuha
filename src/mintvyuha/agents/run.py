@@ -33,6 +33,10 @@ Points = Annotated[list[str], _cut(8)]
 CLOSE = pd.Timedelta(hours=15, minutes=30)
 
 
+REPAIR = ("Your answer could not be read: {problem}. Send the SAME answer again as one valid JSON object and nothing "
+          "else. Inside text values use no double quotes and no line breaks.")
+
+
 class Hold(Exception):
     """End the run with no change. Hold is the default result; the reason is always recorded (AGT-005)."""
     def __init__(self, reason: str):
@@ -90,13 +94,38 @@ class AgentRun:
 
     # ------------------------------------------------------------------ the model
     def ask(self, agent: str, name: str, system: str, messages: list[dict], schema: type[T]) -> T:
-        """One LLM call whose answer must match `schema`. Limits, caps and parsing failures all end in Hold."""
+        """One question to the model whose answer must match `schema`.
+
+        An answer that cannot be read gets one repair request: the model is shown the error and asked to send
+        the same answer as valid JSON. A second unreadable answer ends the run in Hold (AGT-006). Limits,
+        spending caps and a model that does not answer end in Hold as well.
+        """
+        full = [{"role": "system", "content": system}, *messages]
+        for attempt in ("answer", "repair"):
+            reply, ms = self._call(agent, name, full)
+            try:
+                parsed = schema(**llm.json_from(reply.text))
+            except (ValueError, ValidationError, TypeError) as exc:
+                problem = " ".join(str(exc).split())[:200]
+                self.log(agent, "llm", name, {"messages": full}, {"text": reply.text, "error": problem}, ms)
+                if attempt == "repair":
+                    raise Hold(f"{agent}'s answer could not be read as {schema.__name__}: {problem}") from None
+                full = full + [{"role": "assistant", "content": reply.text},
+                               {"role": "user", "content": REPAIR.format(problem=problem)}]
+                name = f"{name} (repair)"
+                continue
+            self.log(agent, "llm", name, {"messages": full},
+                     {"text": reply.text, "tokens": [reply.prompt_tokens, reply.completion_tokens],
+                      "cost_usd": reply.cost_usd, "provider": reply.provider}, ms)
+            return parsed
+
+    def _call(self, agent: str, name: str, full: list[dict]) -> tuple[llm.Reply, int]:
+        """One counted model call, inside the run's limits and the spending caps."""
         if self.llm_calls >= AGENTS["max_llm_calls"]:
             raise Hold(f"the limit of {AGENTS['max_llm_calls']} LLM calls per run was reached")
         if time.monotonic() - self.started > AGENTS["max_seconds"]:
             raise Hold(f"the limit of {AGENTS['max_seconds']} seconds per run was reached")
         self.llm_calls += 1
-        full = [{"role": "system", "content": system}, *messages]
         started = time.monotonic()
         reply, failure = None, None
         try:
@@ -112,17 +141,7 @@ class AgentRun:
             self.log(agent, "llm", name, {"messages": full}, {"error": str(failure)})
             raise Hold(f"the model did not answer: {failure}") from None
         self.cost += reply.cost_usd
-        ms = int((time.monotonic() - started) * 1000)
-        try:
-            parsed = schema(**llm.json_from(reply.text))
-        except (ValueError, ValidationError, TypeError) as exc:
-            self.log(agent, "llm", name, {"messages": full}, {"text": reply.text, "error": "not valid"}, ms)
-            problem = " ".join(str(exc).split())[:200]
-            raise Hold(f"{agent}'s answer could not be read as {schema.__name__}: {problem}") from None
-        self.log(agent, "llm", name, {"messages": full},
-                 {"text": reply.text, "tokens": [reply.prompt_tokens, reply.completion_tokens],
-                  "cost_usd": reply.cost_usd, "provider": reply.provider}, ms)
-        return parsed
+        return reply, int((time.monotonic() - started) * 1000)
 
     # ------------------------------------------------------------------ the end
     def finish(self, result: str, reason: str | None = None, regime: str | None = None,

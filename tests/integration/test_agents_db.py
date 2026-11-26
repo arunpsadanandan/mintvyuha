@@ -157,10 +157,18 @@ def test_the_kill_switch_and_the_spending_cap_stop_a_run_at_the_gate(world, smal
     assert out["result"] == "hold" and "spending cap" in out["reason"] and out["llm_calls"] == 0
 
 
-def test_an_answer_that_cannot_be_read_ends_in_hold(world, small):
-    script(REGIME, "I think the stops are too tight.")
+def test_an_unreadable_answer_gets_one_repair_request_then_hold(world, small):
+    broken = '{"thought": "the "tight" stops", "action": null}'
+    script(REGIME, broken, finding(world.trade_ids))                    # repaired on the second try
     out = run_agents(world.owner, "swing", SESSION, world.run)
-    assert out["result"] == "hold" and "could not be read" in out["reason"] and out["regime"]
+    assert out["result"] == "finding" and out["llm_calls"] == 3
+    names = [r[0] for r in rows(world.owner, "SELECT name FROM usr.agent_steps WHERE agent_run_id = %s AND kind = 'llm' "
+                                             "ORDER BY seq", out["agent_run_id"])]
+    assert names == ["explain the regime", "review step 1", "review step 1 (repair)"]
+
+    script(REGIME, broken, "I think the stops are too tight.")          # still unreadable: Hold
+    out = run_agents(world.owner, "swing", SESSION, world.run)
+    assert out["result"] == "hold" and "could not be read" in out["reason"] and out["llm_calls"] == 3
 
 
 def test_unclear_or_uncited_findings_end_in_hold(world, small):
