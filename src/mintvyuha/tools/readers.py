@@ -10,6 +10,7 @@ import math
 from typing import Literal
 
 import pandas as pd
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from mintvyuha.data import memory
@@ -191,7 +192,7 @@ def _user_registry(ctx: ToolContext, c):
 
 
 @tool("variable_registry", "The values an agent may propose changing, with range, largest step, tier and current value.",
-      RegistryArgs, agents=("metis", "themis"))
+      RegistryArgs, agents=("metis", "themis", "athena"))
 def variable_registry(ctx: ToolContext, c, a: RegistryArgs) -> dict:
     variables, _ = _user_registry(ctx, c)
     offered = [v for v in proposable(variables) if a.owner in (None, v["owner"])]
@@ -328,3 +329,39 @@ def scorecards_read(ctx: ToolContext, c, a: ScorecardReadArgs) -> dict:
          ctx.as_of.tz_convert(IST).date(), a.sessions))
     names = [d.name for d in cur.description]
     return {"scorecards": [dict(zip(names, r)) for r in cur.fetchall()]}
+
+
+# ----------------------------------------------------------------------------- proposal store (Athena)
+class ProposalArgs(BaseModel):
+    variable_id: str
+    owner: str
+    current_value: float
+    new_value: float
+    low: float | None = None
+    high: float | None = None
+    max_step: float | None = None
+    tier: Literal["T1", "T2"]
+    themis_score: float
+    hold_score: float
+    margin: float
+    applies_when: str
+    revert_when: str
+    decision_text: str
+    evidence: dict
+
+
+@tool("proposal_write", "Store the one option this run sends the user. It waits for the user's decision.",
+      ProposalArgs, agents=("athena",), writes=True)
+def proposal_write(ctx: ToolContext, c, a: ProposalArgs) -> dict:
+    if ctx.run_id is None:
+        raise ToolError("no_run", "a proposal can only be stored inside an agent run")
+    if c.execute("SELECT 1 FROM usr.proposals WHERE user_id = %s AND agent_run_id = %s", (ctx.user_id, ctx.run_id)).fetchone():
+        raise ToolError("already_sent", "this run has already sent its one option")          # AGT-083
+    row = c.execute(
+        "INSERT INTO usr.proposals (user_id, agent_run_id, horizon, session, variable_id, owner, current_value, new_value, "
+        "low, high, max_step, tier, themis_score, hold_score, margin, applies_when, revert_when, decision_text, evidence) "
+        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING proposal_id",
+        (ctx.user_id, ctx.run_id, ctx.horizon, ctx.as_of.tz_convert(IST).date(), a.variable_id, a.owner, a.current_value,
+         a.new_value, a.low, a.high, a.max_step, a.tier, a.themis_score, a.hold_score, a.margin, a.applies_when,
+         a.revert_when, a.decision_text, Jsonb(a.evidence))).fetchone()
+    return {"proposal_id": row[0], "status": "waiting"}

@@ -1,8 +1,8 @@
 """Athena's routing as a state graph (FSD AGT-004, AGT-009, AGT-025).
 
-    gate --pass--> argus --same regime--> clio --finding--> metis --candidates--> handover
-      \\               \\                     \\                  \\
-       +---------------+---------------------+------------------+--> hold
+    gate --> argus --> clio --> metis --> themis --> athena --> proposal (waits for the user)
+      \\        \\         \\         \\          \\          \\
+       +--------+---------+---------+----------+----------+--> hold
 
 Each node is one agent. After a node, a rule (not a model) reads the shared state and picks the next node.
 Any agent can end the run in Hold by raising Hold; the reason is carried in the state.
@@ -14,10 +14,12 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from mintvyuha.agents.argus import HoldWithRegime, run_argus
+from mintvyuha.agents.athena import run_athena
 from mintvyuha.agents.clio import run_clio
 from mintvyuha.agents.gate import run_gate
 from mintvyuha.agents.metis import HoldWithTree, run_metis
 from mintvyuha.agents.run import AgentRun, Hold
+from mintvyuha.agents.themis import run_themis
 
 
 class State(TypedDict, total=False):
@@ -25,6 +27,8 @@ class State(TypedDict, total=False):
     regime: dict             # from Argus
     review: dict             # from Clio: scorecards, the flagged slice and the finding
     advice: dict             # from Metis: the whole tree and the changes that passed the code checks
+    judged: list             # from Themis: every option with its score, best first
+    proposal: dict           # from Athena: the one option sent to the user
     hold: str                # set by any node that ends the run in Hold
 
 
@@ -61,6 +65,21 @@ def _metis(state: State) -> dict:
         return {"hold": h.reason}
 
 
+def _themis(state: State) -> dict:
+    try:
+        return {"judged": run_themis(state["run"], state["regime"], state["review"], state["advice"],
+                                     state["advice"]["records"])}
+    except Hold as h:
+        return {"hold": h.reason}
+
+
+def _athena(state: State) -> dict:
+    try:
+        return {"proposal": run_athena(state["run"], state["regime"], state["judged"], state["advice"]["records"])}
+    except Hold as h:
+        return {"hold": h.reason}
+
+
 def _route(state: State) -> str:
     """Athena's rule after every agent: a Hold ends the run, anything else moves on."""
     return "hold" if state.get("hold") else "next"
@@ -76,7 +95,11 @@ def build_graph():
     g.add_conditional_edges("argus", _route, {"hold": END, "next": "clio"})
     g.add_node("metis", _metis)
     g.add_conditional_edges("clio", _route, {"hold": END, "next": "metis"})
-    g.add_edge("metis", END)
+    g.add_node("themis", _themis)
+    g.add_node("athena", _athena)
+    g.add_conditional_edges("metis", _route, {"hold": END, "next": "themis"})
+    g.add_conditional_edges("themis", _route, {"hold": END, "next": "athena"})
+    g.add_edge("athena", END)
     return g.compile()
 
 
@@ -88,7 +111,9 @@ def run_agents(user_id: int, horizon: str, session, source_run_id: int | None) -
     except Exception as exc:                               # anything unexpected is a Hold too, marked as failed
         return run.finish("hold", f"the run failed: {type(exc).__name__}: {exc}", failed=True)
     regime = state.get("regime") or {}
-    shared = {"regime": regime, **(state.get("review") or {}), **(state.get("advice") or {})}
+    advice = {k: v for k, v in (state.get("advice") or {}).items() if k != "records"}
+    shared = {"regime": regime, **(state.get("review") or {}), **advice, "judged": state.get("judged") or [],
+              "proposal": state.get("proposal")}
     if state.get("hold"):
         return run.finish("hold", state["hold"], regime.get("regime"), shared)
-    return run.finish("finding", None, regime.get("regime"), shared)
+    return run.finish("proposal", None, regime.get("regime"), shared)

@@ -11,6 +11,7 @@
   llm-check --user U                       one small LLM call through the routing rules; shows provider and cost
   agents-run --user U --run N [--session D]   the end-of-day agent review of a stored run
   agents-show --user U [--id K]            list agent runs, or print one run step by step
+  proposals --user U                       list the proposals waiting for, or decided by, that user
 """
 import argparse
 import getpass
@@ -194,6 +195,18 @@ def cmd_agents_show(args) -> None:
             print("  out:", json.dumps(got)[:args.width])
 
 
+def cmd_proposals(args) -> None:
+    with connect() as conn:
+        user_id = store.user_id_for(conn, args.user)
+    with user_session(user_id) as c:
+        found = c.execute("SELECT proposal_id, agent_run_id, session, status, themis_score, margin, backtest IS NOT NULL, "
+                          "decision_text FROM usr.proposals WHERE user_id = %s ORDER BY proposal_id", (user_id,)).fetchall()
+    for pid, run_id, session, status, score, margin, tested, text in found:
+        print(f"\nproposal {pid}  (agent run {run_id}, session {session})  status: {status}  "
+              f"score {score}  margin {margin}  backtest: {'done' if tested else 'not run yet'}\n  {text}")
+    print(f"\n{len(found)} proposal(s)")
+
+
 def main(argv: list[str] | None = None) -> None:
     registry.load_plugins()
     parser = argparse.ArgumentParser(prog="mintvyuha", description=__doc__,
@@ -265,6 +278,10 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--id", type=int)
     p.add_argument("--width", type=int, default=600, help="characters shown per line")
     p.set_defaults(func=cmd_agents_show)
+
+    p = sub.add_parser("proposals", help="list a user's proposals")
+    p.add_argument("--user", required=True)
+    p.set_defaults(func=cmd_proposals)
 
     args = parser.parse_args(argv)
     args.func(args)

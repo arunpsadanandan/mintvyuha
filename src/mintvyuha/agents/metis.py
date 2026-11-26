@@ -221,7 +221,7 @@ def run_metis(run: AgentRun, regime: dict, review: dict) -> dict:
     candidates = sorted([l for l in leaves if l["kind"] == "change" and l["status"] == "kept"], key=lambda l: -l["score"])
     if not candidates:
         raise HoldWithTree("Metis: no proposed change passed the code checks; Hold is the only leaf left", tree)
-    return {"tree": tree, "candidates": candidates}
+    return {"tree": tree, "candidates": candidates, "records": records}
 
 
 class HoldWithTree(Hold):

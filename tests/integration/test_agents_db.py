@@ -148,16 +148,21 @@ L2 = ('{"changes": [{"diagnosis": "regime_shift", "variable_id": "swing.target_r
       '"new_value": 3.5, "applies_when": "always", "revert_when": "never", "claim": "go further", "evidence": ["OUT-001"], "score": 0.9}]}')
 
 
+VERDICT = ('{"scores": [{"option": "C1", "evidence_support": 0.8, "regime_fit": 0.8, "contradiction": 0.1, "risk": 0.3, '
+           '"note": "supported"}, {"option": "hold", "evidence_support": 0.3, "regime_fit": 0.5, "contradiction": 0.5, '
+           '"risk": 0.2, "note": "weak"}]}')            # C1 scores 0.80, Hold 0.49
+
+
 def rows(user, sql, *args):
     with user_session(user) as c:
         return c.execute(sql, args).fetchall()
 
 
 def test_a_full_review_ends_in_a_finding_with_every_step_recorded(world, small):
-    left = script(REGIME, LOOK, finding(world.trade_ids[:2] + [987654321]), L1, L2)
+    left = script(REGIME, LOOK, finding(world.trade_ids[:2] + [987654321]), L1, L2, VERDICT)
     out = run_agents(world.owner, "swing", SESSION, world.run)
-    assert out["result"] == "finding" and out["regime"] and out["llm_calls"] == 5 and left == []
-    assert out["cost_usd"] == pytest.approx(0.0010)
+    assert out["result"] == "proposal" and out["regime"] and out["llm_calls"] == 6 and left == []
+    assert out["cost_usd"] == pytest.approx(0.0012)
 
     (state,) = rows(world.owner, "SELECT state FROM usr.agent_runs WHERE agent_run_id = %s", out["agent_run_id"])[0]
     assert state["finding"]["trade_ids"] == world.trade_ids[:2]          # the invented ID was dropped by code
@@ -171,16 +176,25 @@ def test_a_full_review_ends_in_a_finding_with_every_step_recorded(world, small):
     assert any("larger than the allowed step" in n["reason"] for n in pruned)      # the whole tree is stored
     assert [n["kind"] for n in state["tree"]["nodes"] if n["level"] == 2].count("hold") == 2
 
+    ((variable, old, new, tier, score, margin, status, text, tested),) = rows(      # Athena: one option, waiting
+        world.owner, "SELECT variable_id, current_value::float8, new_value::float8, tier, themis_score::float8, "
+        "margin::float8, status, decision_text, backtest IS NOT NULL FROM usr.proposals WHERE agent_run_id = %s",
+        out["agent_run_id"])
+    assert (variable, old, new, tier, status, tested) == ("swing.target_r", 2.0, 2.5, "T2", "waiting", False)
+    assert (score, margin) == (0.8, 0.31) and "from 2 to 2.5" in text and "OUT-001" in text
+    assert state["proposal"]["proposal_id"] and [o["option"] for o in state["judged"]] == ["C1", "HOLD"]
+
     steps = rows(world.owner, "SELECT agent, kind, name FROM usr.agent_steps WHERE agent_run_id = %s ORDER BY seq",
                  out["agent_run_id"])
-    assert [s[0] for s in steps][:2] == ["gate", "argus"] and steps[-1] == ("athena", "decision", "finding")
+    assert [s[0] for s in steps][:2] == ["gate", "argus"] and steps[-1] == ("athena", "decision", "proposal")
     assert ("clio", "tool", "scorecards_write") in steps and ("clio", "llm", "review step 2") in steps
     assert ("metis", "tool", "research_memory_search") in steps and ("metis", "rule", "level 2 code checks") in steps
-    assert len(rows(world.owner, "SELECT 1 FROM usr.llm_calls WHERE ok")) == 5
+    assert ("themis", "rule", "weighted scores") in steps and ("athena", "tool", "proposal_write") in steps
+    assert len(rows(world.owner, "SELECT 1 FROM usr.llm_calls WHERE ok")) == 6
     assert len(rows(world.owner, "SELECT 1 FROM usr.scorecards WHERE flagged")) >= 1
     assert (small is None) and open(out["trace_file"]).read().count("\n") == out["steps"]
 
-    for table in ("agent_runs", "agent_steps", "llm_calls", "scorecards"):   # nothing of it shows for another user
+    for table in ("agent_runs", "agent_steps", "llm_calls", "scorecards", "proposals"):   # nothing of it shows for another user
         assert rows(world.other, f"SELECT count(*) FROM usr.{table}")[0][0] == 0
 
 
@@ -217,9 +231,9 @@ def test_the_daily_token_cap_stops_a_run_even_when_calls_cost_nothing(world, sma
 
 def test_an_unreadable_answer_gets_one_repair_request_then_hold(world, small):
     broken = '{"thought": "the "tight" stops", "action": null}'
-    script(REGIME, broken, finding(world.trade_ids), L1, L2)            # repaired on the second try
+    script(REGIME, broken, finding(world.trade_ids), L1, L2, VERDICT)   # repaired on the second try
     out = run_agents(world.owner, "swing", SESSION, world.run)
-    assert out["result"] == "finding" and out["llm_calls"] == 5
+    assert out["result"] == "proposal" and out["llm_calls"] == 6
     names = [r[0] for r in rows(world.owner, "SELECT name FROM usr.agent_steps WHERE agent_run_id = %s AND kind = 'llm' "
                                              "ORDER BY seq", out["agent_run_id"])]
     assert names[:3] == ["explain the regime", "review step 1", "review step 1 (repair)"]
@@ -245,9 +259,9 @@ def test_the_step_limit_ends_in_hold(world, small, monkeypatch):
 
 def test_out_of_steps_clio_is_asked_once_to_conclude(world, small, monkeypatch):
     monkeypatch.setitem(AGENTS, "clio_max_steps", 2)
-    script(REGIME, LOOK, LOOK, finding(world.trade_ids), L1, L2)
+    script(REGIME, LOOK, LOOK, finding(world.trade_ids), L1, L2, VERDICT)
     out = run_agents(world.owner, "swing", SESSION, world.run)
-    assert out["result"] == "finding" and out["llm_calls"] == 6
+    assert out["result"] == "proposal" and out["llm_calls"] == 7
     names = [r[0] for r in rows(world.owner, "SELECT name FROM usr.agent_steps WHERE agent_run_id = %s AND kind = 'llm' "
                                              "ORDER BY seq", out["agent_run_id"])]
     assert names[1:4] == ["review step 1", "review step 2", "review conclusion"]
@@ -286,3 +300,20 @@ def test_when_no_change_passes_the_checks_the_run_holds_and_keeps_the_tree(world
     assert out["result"] == "hold" and "no proposed change passed the code checks" in out["reason"]
     (state,) = rows(world.owner, "SELECT state FROM usr.agent_runs WHERE agent_run_id = %s", out["agent_run_id"])[0]
     assert state["candidates"] == [] and len(state["tree"]["nodes"]) >= 5 and state["finding"]["pattern"] == "threshold"
+
+
+def test_a_change_that_does_not_beat_hold_by_the_margin_ends_in_hold(world, small):
+    close = VERDICT.replace('"evidence_support": 0.3, "regime_fit": 0.5, "contradiction": 0.5',
+                            '"evidence_support": 0.8, "regime_fit": 0.8, "contradiction": 0.2')      # Hold now 0.80
+    script(REGIME, finding(world.trade_ids), L1, L2, close)
+    out = run_agents(world.owner, "swing", SESSION, world.run)
+    assert out["result"] == "hold" and "below the 0.1 needed" in out["reason"]
+    assert rows(world.owner, "SELECT count(*) FROM usr.proposals WHERE agent_run_id = %s", out["agent_run_id"])[0][0] == 0
+
+
+def test_when_themis_scores_every_change_below_half_the_run_holds(world, small):
+    harsh = VERDICT.replace('"option": "C1", "evidence_support": 0.8, "regime_fit": 0.8, "contradiction": 0.1',
+                            '"option": "C1", "evidence_support": 0.2, "regime_fit": 0.2, "contradiction": 0.9')
+    script(REGIME, finding(world.trade_ids), L1, L2, harsh)
+    out = run_agents(world.owner, "swing", SESSION, world.run)
+    assert out["result"] == "hold" and "no change scored 0.5 or more" in out["reason"]
