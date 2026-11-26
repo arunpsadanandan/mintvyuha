@@ -2,6 +2,8 @@
 from dataclasses import dataclass, fields, replace
 from typing import Any
 
+from mintvyuha.strategies.base import ParamDef
+
 
 @dataclass(frozen=True)
 class HorizonSettings:
@@ -53,3 +55,44 @@ def settings_from(horizon: str, values: dict[str, Any] | None = None) -> Horizon
     if unknown:
         raise ValueError(f"unknown horizon setting(s) {unknown}")
     return replace(DEFAULTS[horizon], **(values or {}))
+
+
+# ----------------------------------------------------------------------------- who may change which setting
+# The same declaration a strategy gives for its parameters (FSD STF-070, STF-071), for the framework's own values.
+# Tiers come from FSD 7.2 and 8.4. A setting with no range is LOCK: only a person changes it, and it is never
+# offered to an agent.
+def _d(key: str, label: str, group: str, unit: str, low=None, high=None, step=None, tier: str = "LOCK",
+       only: str | None = None) -> ParamDef:
+    """`only`: the one horizon that uses this setting (ladder values are intraday, the ATR multiplier is swing)."""
+    defaults = {h: getattr(s, key) for h, s in DEFAULTS.items() if only in (None, h)}
+    return ParamDef(key, label, group, unit, defaults, low, high, step, tier)
+
+
+SETTING_DEFS = (
+    _d("capital", "Capital for this horizon", "Capital and risk", "rupees"),
+    _d("risk_per_trade_pct", "Risk per trade", "Capital and risk", "% of capital"),
+    _d("max_position_pct", "Largest position", "Capital and risk", "% of capital"),
+    _d("max_open_positions", "Most open positions", "Capital and risk", "positions"),
+    _d("max_new_entries", "Most new entries a session", "Capital and risk", "entries"),
+    _d("drawdown_stop_pct", "Strategy drawdown stop", "Capital and risk", "%"),
+    _d("recovery_margin_pct", "Recovery margin before resuming", "Capital and risk", "%"),
+    _d("account_stop_pct", "Account-wide limit", "Capital and risk", "%"),
+    _d("min_price", "Lowest price traded", "Universe", "rupees"),
+    _d("min_turnover", "Lowest average daily turnover", "Universe", "rupees"),
+    _d("direction", "Direction", "Setup filters", "long / short / both"),
+    _d("min_score", "Minimum setup score", "Setup filters", "points"),     # the strategy's own minimum is the tunable one
+    _d("entry_expiry_sessions", "Unfilled entry expires after", "Timing", "sessions", 1, 10, 1, "T2"),
+    _d("max_holding_sessions", "Longest holding period", "Timing", "sessions"),
+    _d("arm_distance_pct", "Arm distance", "Entry, stop and target", "%"),
+    _d("target_r", "Initial target", "Entry, stop and target", "R", 1.5, 4.0, 0.5, "T2"),
+    _d("trail_mode", "Trail mode", "Trailing and target", "atr / ladder"),
+    _d("atr_multiplier", "ATR trail multiplier", "Trailing and target", "ATR", 1.0, 4.0, 0.5, "T2", only="swing"),
+    _d("breakeven_r", "Breakeven point", "Trailing and target", "R", 0.3, 1.5, 0.1, "T1", only="intraday"),
+    _d("ladder_step_r", "Ladder step", "Trailing and target", "R", 0.1, 0.5, 0.1, "T1", only="intraday"),
+    _d("min_distance_r", "Closest the stop may trail", "Trailing and target", "R", 0.2, 1.0, 0.1, "T1", only="intraday"),
+    _d("target_trail_start", "Target moves once this share is covered", "Trailing and target", "ratio", 0.5, 0.95, 0.05, "T1"),
+    _d("target_step_r", "Target step", "Trailing and target", "R", 0.25, 1.0, 0.25, "T1"),
+    _d("charges_pct", "Charges per side", "Paper fills", "% of value"),
+    _d("slippage_pct", "Slippage on stop and market exits", "Paper fills", "%"),
+    _d("tick_size", "Tick size", "Paper fills", "rupees"),
+)

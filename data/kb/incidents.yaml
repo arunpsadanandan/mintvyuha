@@ -52,7 +52,7 @@
   type: incident
   variable_id: intraday.auto_plan_min_score
   group: strategy_threshold
-  strategy: seiden
+  strategy: seiden_sd
   timeframe: any
   regime: any
   date: 2026-08-08

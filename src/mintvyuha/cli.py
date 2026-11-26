@@ -5,6 +5,9 @@
   runs --user U                            list that user's stored runs
   user-password --user U                   admin: set a user's password (typed at the prompt, never shown)
   web [--port 8100]                        start the web application on this machine only
+  memory-index [--user U]                  rebuild the shared research memory, or one user's own index
+  memory-search --user U "QUERY"           search research memory as that user
+  tool --user U --agent A NAME [JSON]      call one agent tool the way that agent would
 """
 import argparse
 import getpass
@@ -92,6 +95,49 @@ def cmd_web(args) -> None:
     uvicorn.run("mintvyuha.web.app:app", host="127.0.0.1", port=args.port, log_level="info")
 
 
+def cmd_memory_index(args) -> None:
+    from mintvyuha.data import memory
+    if args.user is None:
+        print(f"shared research memory: {memory.index_shared()} records indexed")
+        return
+    with connect() as conn:
+        user_id = store.user_id_for(conn, args.user)
+    with user_session(user_id) as c:
+        print(f"{args.user}'s research memory: {memory.reindex_user(c, user_id)} records indexed")
+
+
+def cmd_memory_search(args) -> None:
+    from mintvyuha.data import memory
+    with connect() as conn:
+        user_id = store.user_id_for(conn, args.user)
+    hits = memory.search(user_id, args.query, record_type=args.type, variable_id=args.variable,
+                         strategy=args.strategy, regime=args.regime)
+    for h in hits:
+        print(f"{h.similarity:.3f}  {h.scope:<6}  {h.cite()}\n")
+    print(f"{len(hits)} record(s)")
+
+
+def cmd_tool(args) -> None:
+    import pandas as pd
+
+    import mintvyuha.tools.readers  # noqa: F401  (registers the tools)
+    from mintvyuha.tools.base import ToolContext, call
+    with connect() as conn:
+        user_id = store.user_id_for(conn, args.user)
+    if args.as_of:
+        as_of = pd.Timestamp(args.as_of, tz="Asia/Kolkata")
+    elif args.run is not None:                           # default clock: the close of the run's last session
+        with user_session(user_id) as c:
+            row = c.execute("SELECT date_to FROM usr.runs WHERE run_id = %s", (args.run,)).fetchone()
+        if row is None:
+            raise SystemExit(f"{args.user} has no run {args.run}")
+        as_of = pd.Timestamp(row[0]).tz_localize("Asia/Kolkata") + pd.Timedelta(hours=15, minutes=30)
+    else:
+        as_of = pd.Timestamp.now(tz="Asia/Kolkata")
+    ctx = ToolContext(user_id=user_id, agent=args.agent, as_of=as_of, horizon=args.horizon, source_run_id=args.run)
+    print(json.dumps(call(ctx, args.name, json.loads(args.arguments)), indent=2))
+
+
 def main(argv: list[str] | None = None) -> None:
     registry.load_plugins()
     parser = argparse.ArgumentParser(prog="mintvyuha", description=__doc__,
@@ -124,6 +170,29 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("web", help="start the web application")
     p.add_argument("--port", type=int, default=8100)
     p.set_defaults(func=cmd_web)
+
+    p = sub.add_parser("memory-index", help="rebuild the research memory index")
+    p.add_argument("--user", help="rebuild this user's own index instead of the shared one")
+    p.set_defaults(func=cmd_memory_index)
+
+    p = sub.add_parser("memory-search", help="search research memory as a user")
+    p.add_argument("--user", required=True)
+    p.add_argument("query")
+    p.add_argument("--type")
+    p.add_argument("--variable")
+    p.add_argument("--strategy")
+    p.add_argument("--regime")
+    p.set_defaults(func=cmd_memory_search)
+
+    p = sub.add_parser("tool", help="call one agent tool")
+    p.add_argument("--user", required=True)
+    p.add_argument("--agent", required=True, help="argus, clio, metis, themis or athena")
+    p.add_argument("--run", type=int, help="the stored run under review")
+    p.add_argument("--as-of", help='the clock, e.g. "2026-10-30 15:30" (India time); default: the run\'s last close')
+    p.add_argument("--horizon", default="swing")
+    p.add_argument("name")
+    p.add_argument("arguments", nargs="?", default="{}", help="the tool's arguments as JSON")
+    p.set_defaults(func=cmd_tool)
 
     args = parser.parse_args(argv)
     args.func(args)

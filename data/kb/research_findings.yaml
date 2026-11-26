@@ -5,7 +5,7 @@
   type: research_finding
   variable_id: intraday.entry_start_hour
   group: time
-  strategy: seiden
+  strategy: seiden_sd
   timeframe: any
   regime: any
   date: 2026-05-31
@@ -21,7 +21,7 @@
   type: research_finding
   variable_id: intraday.entry_start_hour
   group: time
-  strategy: seiden
+  strategy: seiden_sd
   timeframe: 15MIN
   regime: range
   date: 2026-09-30
@@ -36,7 +36,7 @@
   type: research_finding
   variable_id: intraday.auto_plan_timeframes
   group: data
-  strategy: seiden
+  strategy: seiden_sd
   timeframe: 1HRS
   regime: any
   date: 2026-05-31
@@ -51,7 +51,7 @@
   type: research_finding
   variable_id: intraday.entry_start_hour
   group: time
-  strategy: seiden
+  strategy: seiden_sd
   timeframe: 15MIN
   regime: trend_up
   date: 2026-04-10
@@ -65,9 +65,9 @@
 
 - id: FND-005
   type: research_finding
-  variable_id: seiden.max_zone_touches
+  variable_id: seiden_sd.max_zone_touches
   group: strategy_threshold
-  strategy: seiden
+  strategy: seiden_sd
   timeframe: any
   regime: any
   date: 2026-06-20

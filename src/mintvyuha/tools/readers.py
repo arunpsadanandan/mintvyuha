@@ -1,0 +1,217 @@
+"""The read-only tools (FSD TOL-002, 003, 004, 006, 007, 009). Importing this module registers them.
+
+Every function gets `ctx` (who is acting and the run's clock), `c` (a database session that can only see
+the acting user's rows) and `a` (the checked arguments). None of them writes anything.
+"""
+from __future__ import annotations
+
+import math
+from typing import Literal
+
+import pandas as pd
+from pydantic import BaseModel, Field
+
+from mintvyuha.data import memory
+from mintvyuha.data.bars import IST, load_for_needs
+from mintvyuha.engine.settings import settings_from
+from mintvyuha.engine.variables import build_registry, proposable
+from mintvyuha.strategies import registry as strategy_registry
+from mintvyuha.tools.base import ToolContext, ToolError, tool
+
+Timeframe = Literal["1D", "1W", "1H", "15M", "5M"]
+BARS_PER_DAY = {"1D": 1, "1W": 0.2, "1H": 7, "15M": 25, "5M": 75}
+
+
+# ----------------------------------------------------------------------------- market data (TOL-002)
+class MarketDataArgs(BaseModel):
+    symbol: str
+    timeframe: Timeframe = "1D"
+    bars: int = Field(30, ge=1, le=250, description="how many of the latest closed bars to return")
+
+
+@tool("market_data", "Closed price bars of one stock, as of the run's clock time.", MarketDataArgs,
+      agents=("argus", "clio"))
+def market_data(ctx: ToolContext, c, a: MarketDataArgs) -> dict:
+    days = math.ceil(a.bars / BARS_PER_DAY[a.timeframe] * 1.6) + 10          # calendar days that surely hold them
+    bars = load_for_needs(c, a.symbol, {a.timeframe: days}, ctx.as_of)[a.timeframe].tail(a.bars)
+    if bars.empty:
+        raise ToolError("no_data", f"no {a.timeframe} bars for {a.symbol} up to {ctx.as_of}")
+    return {"symbol": a.symbol, "timeframe": a.timeframe, "as_of": ctx.as_of,
+            "bars": bars[["ts", "open", "high", "low", "close", "volume"]].to_dict("records")}
+
+
+# ----------------------------------------------------------------------------- indicators (TOL-003)
+class IndicatorArgs(BaseModel):
+    symbol: str
+
+
+def _average(series: pd.Series, n: int) -> float | None:
+    return float(series.tail(n).mean()) if len(series) >= n else None
+
+
+@tool("indicators", "ATR, moving averages, gap and VWAP of one stock, as of the run's clock time.",
+      IndicatorArgs, agents=("argus", "clio"))
+def indicators(ctx: ToolContext, c, a: IndicatorArgs) -> dict:
+    data = load_for_needs(c, a.symbol, {"1D": 320, "5M": 6}, ctx.as_of)
+    daily, intraday = data["1D"], data["5M"]
+    if len(daily) < 15:
+        raise ToolError("no_data", f"fewer than 15 daily bars for {a.symbol} up to {ctx.as_of}")
+    prev_close = daily["close"].shift(1)
+    true_range = pd.concat([daily["high"] - daily["low"], (daily["high"] - prev_close).abs(),
+                            (daily["low"] - prev_close).abs()], axis=1).max(axis=1)
+    last = daily.iloc[-1]
+    vwap = None
+    if len(intraday):
+        session = intraday[intraday["ts"].dt.date == intraday["ts"].iloc[-1].date()]
+        typical = (session["high"] + session["low"] + session["close"]) / 3
+        if session["volume"].sum() > 0:
+            vwap = float((typical * session["volume"]).sum() / session["volume"].sum())
+    return {"symbol": a.symbol, "as_of": ctx.as_of, "last_bar": last["ts"].date(), "close": float(last["close"]),
+            "atr_14": float(true_range.tail(14).mean()),
+            "gap_pct": float((last["open"] / prev_close.iloc[-1] - 1) * 100),
+            "sma_20": _average(daily["close"], 20), "sma_50": _average(daily["close"], 50),
+            "sma_200": _average(daily["close"], 200), "vwap_last_session": vwap}
+
+
+# ----------------------------------------------------------------------------- trade journal (TOL-004)
+class JournalArgs(BaseModel):
+    strategy_key: str | None = None
+    symbol: str | None = None
+    direction: Literal["long", "short"] | None = None
+    exit_reason: str | None = None
+    date_from: str | None = Field(None, description="first entry date, YYYY-MM-DD")
+    date_to: str | None = Field(None, description="last entry date, YYYY-MM-DD")
+    with_snapshot: bool = Field(False, description="include each trade's decision snapshot (the setup and its reasons)")
+    limit: int = Field(50, ge=1, le=200)
+
+
+JOURNAL_SQL = """
+    SELECT p.position_id, pl.strategy_key, p.symbol, p.direction, p.qty, pl.session AS plan_session,
+           pl.score::float8 AS score, p.entry_price::float8 AS entry_price, p.entry_ts,
+           p.initial_stop::float8 AS initial_stop, p.risk_per_share::float8 AS risk_per_share,
+           p.exit_price::float8 AS exit_price, p.exit_ts, p.exit_reason, p.sessions_held,
+           p.charges::float8 AS charges, p.pnl::float8 AS pnl, p.pnl_r::float8 AS pnl_r, pl.snapshot
+    FROM usr.positions p JOIN usr.plans pl USING (plan_id)
+    WHERE p.user_id = %(user)s AND p.run_id IS NOT DISTINCT FROM %(run)s AND p.entry_ts <= %(as_of)s
+      AND (%(strategy)s::text IS NULL OR pl.strategy_key = %(strategy)s)
+      AND (%(symbol)s::text IS NULL OR p.symbol = %(symbol)s)
+      AND (%(direction)s::text IS NULL OR p.direction = %(direction)s)
+      AND (%(date_from)s::date IS NULL OR (p.entry_ts AT TIME ZONE 'Asia/Kolkata')::date >= %(date_from)s::date)
+      AND (%(date_to)s::date IS NULL OR (p.entry_ts AT TIME ZONE 'Asia/Kolkata')::date <= %(date_to)s::date)
+    ORDER BY p.entry_ts DESC, p.position_id DESC
+"""
+
+
+@tool("trade_journal", "The acting user's trades in the run under review, newest first, with a summary.",
+      JournalArgs, agents=("clio",))
+def trade_journal(ctx: ToolContext, c, a: JournalArgs) -> dict:
+    cur = c.execute(JOURNAL_SQL, {"user": ctx.user_id, "run": ctx.source_run_id, "as_of": ctx.as_of,
+                                  "strategy": a.strategy_key, "symbol": a.symbol, "direction": a.direction,
+                                  "date_from": a.date_from, "date_to": a.date_to})
+    names = [d.name for d in cur.description]
+    trades = []
+    for row in cur.fetchall():
+        t = dict(zip(names, row))
+        for key in ("entry_ts", "exit_ts"):                            # always shown in India time
+            t[key] = None if t[key] is None else pd.Timestamp(t[key]).tz_convert(IST)
+        if t["exit_ts"] is not None and t["exit_ts"] > ctx.as_of:      # closed later than the clock: still open then
+            t.update(exit_price=None, exit_ts=None, exit_reason=None, pnl=None, pnl_r=None)
+        t["status"] = "open" if t["exit_ts"] is None else "closed"
+        if not a.with_snapshot:
+            del t["snapshot"]
+        if a.exit_reason is None or t["exit_reason"] == a.exit_reason:
+            trades.append(t)
+    closed = [t for t in trades if t["status"] == "closed"]
+    wins = [t for t in closed if t["pnl"] > 0]
+    by_reason: dict[str, int] = {}
+    for t in closed:
+        by_reason[t["exit_reason"]] = by_reason.get(t["exit_reason"], 0) + 1
+    summary = {"trades": len(trades), "open": len(trades) - len(closed), "closed": len(closed), "wins": len(wins),
+               "win_rate_pct": round(100 * len(wins) / len(closed), 1) if closed else None,
+               "average_r": round(sum(t["pnl_r"] for t in closed) / len(closed), 3) if closed else None,
+               "net_pnl": round(sum(t["pnl"] for t in closed), 2), "by_exit_reason": by_reason}
+    return {"as_of": ctx.as_of, "summary": summary, "trades": trades[:a.limit], "more_not_shown": max(0, len(trades) - a.limit)}
+
+
+# ----------------------------------------------------------------------------- research memory (TOL-006)
+class MemoryArgs(BaseModel):
+    query: str = Field(min_length=3)
+    record_type: Literal["variable_card", "research_finding", "change_outcome", "incident", "market_event"] | None = None
+    variable_id: str | None = None
+    strategy: str | None = None
+    timeframe: str | None = None
+    regime: str | None = None
+
+
+@tool("research_memory_search", "Search research memory by meaning: shared records and the acting user's own.",
+      MemoryArgs, agents=("metis",), needs_db=False)
+def research_memory_search(ctx: ToolContext, c, a: MemoryArgs) -> dict:
+    hits = memory.search(ctx.user_id, a.query, record_type=a.record_type, variable_id=a.variable_id,
+                         strategy=a.strategy, timeframe=a.timeframe, regime=a.regime)
+    return {"query": a.query, "hits": [{"id": h.id, "type": h.type, "scope": h.scope, "similarity": h.similarity,
+                                        "text": h.text, "variable_id": h.meta.get("variable_id"),
+                                        "regime": h.meta.get("regime"), "date": h.meta.get("date"),
+                                        "evidence_count": h.meta.get("evidence_count")} for h in hits]}
+
+
+# ----------------------------------------------------------------------------- variable registry (TOL-007)
+class RegistryArgs(BaseModel):
+    owner: str | None = Field(None, description='"framework" or a strategy key; empty = all')
+
+
+def _latest(c, table: str, column: str, user_id: int, horizon: str, strategy_key: str | None = None) -> dict:
+    """The user's newest saved values, or {} when none are saved yet (the defaults then apply). Reads only."""
+    sql = f"SELECT {column} FROM {table} WHERE user_id = %s AND horizon = %s"
+    args: list = [user_id, horizon]
+    if strategy_key:
+        sql, args = sql + " AND strategy_key = %s", args + [strategy_key]
+    row = c.execute(sql + " ORDER BY version_no DESC LIMIT 1", args).fetchone()
+    return row[0] if row else {}
+
+
+def _user_registry(ctx: ToolContext, c):
+    strategy_registry.load_plugins()
+    published = {r[0] for r in c.execute("SELECT strategy_key FROM app.strategy_catalog WHERE status = 'published'")}
+    strategies = {key: (strategy_registry.get(key),
+                        _latest(c, "usr.strategy_versions", "param_values", ctx.user_id, ctx.horizon, key))
+                  for key in strategy_registry.keys() if key in published}
+    settings = _latest(c, "usr.horizon_versions", "setting_values", ctx.user_id, ctx.horizon)
+    return build_registry(ctx.horizon, settings, strategies), settings
+
+
+@tool("variable_registry", "The values an agent may propose changing, with range, largest step, tier and current value.",
+      RegistryArgs, agents=("metis", "themis"))
+def variable_registry(ctx: ToolContext, c, a: RegistryArgs) -> dict:
+    variables, _ = _user_registry(ctx, c)
+    offered = [v for v in proposable(variables) if a.owner in (None, v["owner"])]
+    return {"horizon": ctx.horizon, "variables": offered}
+
+
+# ----------------------------------------------------------------------------- risk and quota check (TOL-009)
+class NoArgs(BaseModel):
+    pass
+
+
+@tool("risk_quota_check", "The risk limits in force and how much of them is used, as of the run's clock time.",
+      NoArgs, agents=("themis",))
+def risk_quota_check(ctx: ToolContext, c, a: NoArgs) -> dict:
+    _, saved = _user_registry(ctx, c)
+    s = settings_from(ctx.horizon, saved)
+    open_now = c.execute(
+        "SELECT count(*) FROM usr.positions WHERE user_id = %s AND run_id IS NOT DISTINCT FROM %s "
+        "AND entry_ts <= %s AND (exit_ts IS NULL OR exit_ts > %s)",
+        (ctx.user_id, ctx.source_run_id, ctx.as_of, ctx.as_of)).fetchone()[0]
+    last_events = c.execute(
+        "SELECT DISTINCT ON (strategy_key) strategy_key, kind, session, decided_by FROM usr.strategy_stops "
+        "WHERE user_id = %s AND run_id IS NOT DISTINCT FROM %s AND horizon = %s AND session <= %s "
+        "ORDER BY strategy_key, session DESC, stop_id DESC",
+        (ctx.user_id, ctx.source_run_id, ctx.horizon, ctx.as_of.tz_convert(IST).date())).fetchall()
+    frozen = [{"strategy_key": k, "since": session, "decided_by": by} for k, kind, session, by in last_events
+              if kind == "stop"]
+    return {"as_of": ctx.as_of, "horizon": ctx.horizon,
+            "limits": {"capital": s.capital, "risk_per_trade_pct": s.risk_per_trade_pct,
+                       "max_position_pct": s.max_position_pct, "max_open_positions": s.max_open_positions,
+                       "max_new_entries": s.max_new_entries, "drawdown_stop_pct": s.drawdown_stop_pct,
+                       "account_stop_pct": s.account_stop_pct},
+            "open_positions": open_now, "open_slots_left": max(0, s.max_open_positions - open_now),
+            "frozen": frozen}

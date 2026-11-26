@@ -22,7 +22,7 @@ variables:
   - id: intraday.disabled_combos
     group: data
     kind: eligibility
-    scope: {strategy: seiden, horizon: intraday}
+    scope: {strategy: seiden_sd, horizon: intraday}
     type: list[str]          # TIMEFRAME:PATTERN:SIDE
     domain: {allowed_timeframes: [5MIN, 15MIN, 1HRS], allowed_patterns: [RBR, DBR, RBD, DBD], allowed_sides: [BUY, SELL]}
     max_change_per_step: 1   # add or remove one combo at a time
@@ -37,7 +37,7 @@ variables:
   - id: intraday.entry_start_hour
     group: time
     kind: eligibility
-    scope: {strategy: seiden, horizon: intraday, timeframe: [5MIN, 15MIN, 1HRS]}
+    scope: {strategy: seiden_sd, horizon: intraday, timeframe: [5MIN, 15MIN, 1HRS]}
     type: float              # IST hour, 9.25 = 09:15
     domain: {min: 9.25, max: 11.0, step: 0.25}
     max_change_per_step: 1.25
@@ -51,7 +51,7 @@ variables:
   - id: intraday.entry_cutoff_hour
     group: time
     kind: eligibility
-    scope: {strategy: seiden, horizon: intraday}
+    scope: {strategy: seiden_sd, horizon: intraday}
     type: float
     domain: {min: 11.0, max: 15.0, step: 0.5}
     max_change_per_step: 1.0
@@ -66,7 +66,7 @@ variables:
   - id: event.results_day_blackout
     group: sentiment
     kind: eligibility
-    scope: {strategy: seiden, horizon: intraday}
+    scope: {strategy: seiden_sd, horizon: intraday}
     type: bool
     domain: {values: [false, true]}
     max_change_per_step: 1
@@ -81,7 +81,7 @@ variables:
   - id: intraday.auto_plan_min_score
     group: strategy_threshold
     kind: parameter
-    scope: {strategy: seiden, horizon: intraday}
+    scope: {strategy: seiden_sd, horizon: intraday}
     type: int                # odds-enhancer score out of 22
     domain: {min: 10, max: 22, step: 1}
     max_change_per_step: 1
@@ -92,10 +92,10 @@ variables:
     known_at: zone_formation
     rationale: "Minimum odds-enhancer score for a zone to become an intraday plan. Higher = fewer, supposedly better zones."
 
-  - id: seiden.max_zone_touches
+  - id: seiden_sd.max_zone_touches
     group: strategy_threshold
     kind: parameter
-    scope: {strategy: seiden}
+    scope: {strategy: seiden_sd}
     type: int
     domain: {min: 0, max: 3, step: 1}
     max_change_per_step: 1
@@ -106,10 +106,10 @@ variables:
     known_at: decision_time
     rationale: "Freshness: each touch consumes resting orders; beyond this the zone is exhausted."
 
-  - id: seiden.base_max_candles
+  - id: seiden_sd.base_max_candles
     group: strategy_threshold
     kind: parameter
-    scope: {strategy: seiden}
+    scope: {strategy: seiden_sd}
     type: int
     domain: {min: 3, max: 8, step: 1}
     max_change_per_step: 1
@@ -120,10 +120,10 @@ variables:
     known_at: zone_formation
     rationale: "Time at level: fewer base candles = sharper supply/demand imbalance."
 
-  - id: seiden.leg_strength_ratio
+  - id: seiden_sd.leg_strength_ratio
     group: strategy_threshold
     kind: parameter
-    scope: {strategy: seiden}
+    scope: {strategy: seiden_sd}
     type: float
     domain: {min: 1.2, max: 3.0, step: 0.1}
     max_change_per_step: 0.3
@@ -137,7 +137,7 @@ variables:
   - id: intraday.auto_plan_r_target
     group: strategy_threshold
     kind: parameter
-    scope: {strategy: seiden, horizon: intraday}
+    scope: {strategy: seiden_sd, horizon: intraday}
     type: float
     domain: {min: 0.5, max: 3.0, step: 0.25}
     max_change_per_step: 0.5

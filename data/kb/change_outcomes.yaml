@@ -5,7 +5,7 @@
   type: change_outcome
   variable_id: intraday.auto_plan_min_score
   group: strategy_threshold
-  strategy: seiden
+  strategy: seiden_sd
   timeframe: any
   regime: trend_up
   date: 2026-07-20
@@ -20,7 +20,7 @@
   type: change_outcome
   variable_id: intraday.auto_plan_min_score
   group: strategy_threshold
-  strategy: seiden
+  strategy: seiden_sd
   timeframe: any
   regime: range
   date: 2026-08-25
@@ -35,7 +35,7 @@
   type: change_outcome
   variable_id: intraday.entry_start_hour
   group: time
-  strategy: seiden
+  strategy: seiden_sd
   timeframe: 15MIN
   regime: trend_up
   date: 2026-07-28
@@ -64,7 +64,7 @@
   type: change_outcome
   variable_id: intraday.auto_plan_min_score
   group: strategy_threshold
-  strategy: seiden
+  strategy: seiden_sd
   timeframe: any
   regime: range
   date: 2026-09-18

@@ -1,7 +1,7 @@
 # Monitoring output that triggers the review (synthetic, CP 3.1 demo).
 # In the full system this comes from the deterministic scorecard job, not from retrieval.
 slice:
-  strategy: seiden
+  strategy: seiden_sd
   horizon: intraday
   timeframe: 15MIN
   side: BUY                    # demand zones

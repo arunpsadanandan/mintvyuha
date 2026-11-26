@@ -6,7 +6,7 @@
   type: variable_card
   variable_id: intraday.entry_start_hour
   group: time
-  strategy: seiden
+  strategy: seiden_sd
   timeframe: any
   regime: any
   date: 2026-10-01
@@ -21,7 +21,7 @@
   type: variable_card
   variable_id: intraday.auto_plan_min_score
   group: strategy_threshold
-  strategy: seiden
+  strategy: seiden_sd
   timeframe: any
   regime: any
   date: 2026-10-01
@@ -35,9 +35,9 @@
 
 - id: VAR-003
   type: variable_card
-  variable_id: seiden.max_zone_touches
+  variable_id: seiden_sd.max_zone_touches
   group: strategy_threshold
-  strategy: seiden
+  strategy: seiden_sd
   timeframe: any
   regime: any
   date: 2026-10-01
@@ -67,7 +67,7 @@
   type: variable_card
   variable_id: event.results_day_blackout
   group: sentiment
-  strategy: seiden
+  strategy: seiden_sd
   timeframe: any
   regime: any
   date: 2026-10-01
