@@ -14,7 +14,7 @@ import hashlib
 
 import numpy as np
 
-from mintvyuha.agents import llm
+from mintvyuha.agents import approval, llm
 from mintvyuha.config import AGENTS, PATHS
 from mintvyuha.data import memory, store
 from mintvyuha.data.db import connect, user_session
@@ -125,6 +125,8 @@ def small(world, monkeypatch, tmp_path):
         c.execute("DELETE FROM usr.agent_runs WHERE user_id = %s", (world.owner,))
         c.execute("DELETE FROM usr.llm_calls WHERE user_id = %s", (world.owner,))
         c.execute("DELETE FROM usr.agent_settings WHERE user_id = %s", (world.owner,))
+        c.execute("DELETE FROM usr.research_records WHERE user_id = %s", (world.owner,))
+        c.execute("DELETE FROM usr.horizon_versions WHERE user_id = %s AND version_no > 1", (world.owner,))
     yield
     llm.set_transport(None)
     memory.set_embedder(None)
@@ -370,3 +372,64 @@ def test_a_change_the_backtest_does_not_support_ends_in_hold_with_the_numbers_ke
     (state,) = rows(world.owner, "SELECT state FROM usr.agent_runs WHERE agent_run_id = %s", out["agent_run_id"])[0]
     assert state["backtest"]["passed"] is False and state["backtest"]["comparison"]["held_out"]["change_r"] < 0
     assert rows(world.owner, "SELECT count(*) FROM usr.proposals WHERE agent_run_id = %s", out["agent_run_id"])[0][0] == 0
+
+
+# ---- the user's decision (FSD AGT-093, AGT-094, AGT-098)
+def a_waiting_proposal(world):
+    script(REGIME, finding(world.trade_ids), L1, L2, VERDICT)
+    out = run_agents(world.owner, "swing", SESSION, world.run)
+    assert out["result"] == "proposal", out
+    return rows(world.owner, "SELECT proposal_id FROM usr.proposals WHERE agent_run_id = %s", out["agent_run_id"])[0][0]
+
+
+def decide(user, *args, **kw):
+    with user_session(user) as c:
+        return approval.decide(c, user, *args, **kw)
+
+
+def test_approval_creates_a_new_version_and_writes_the_decision_to_memory(world, small):
+    pid = a_waiting_proposal(world)
+    done = decide(world.owner, pid, "approve", decided_by="t_agents_owner", comment="Try it for this regime.")
+    assert (done["status"], done["applied_value"], done["version_table"]) == ("approved", 2.5, "usr.horizon_versions")
+
+    ((number, values, author, reason),) = rows(
+        world.owner, "SELECT version_no, setting_values, author, reason FROM usr.horizon_versions WHERE version_id = %s",
+        done["version_id"])
+    assert (number, values["target_r"], author) == (2, 2.5, "metis") and "approved by t_agents_owner" in reason
+    assert rows(world.owner, "SELECT setting_values FROM usr.horizon_versions WHERE version_no = 1")[0][0] == {}   # untouched
+
+    hits = memory.search(world.owner, "proposal to change the target approved", variable_id="swing.target_r", min_similarity=0.0)
+    mine = next(h for h in hits if h.id == done["memory_record"])
+    assert mine.scope == "user" and "approved and applied as proposed (2.5)" in mine.text and "Try it for this regime." in mine.text
+    assert all(h.scope == "shared" for h in memory.search(world.other, "proposal target approved", min_similarity=0.0))
+
+    with pytest.raises(approval.DecisionRefused, match="already decided"):
+        decide(world.owner, pid, "reject", decided_by="t_agents_owner")
+    script(REGIME)                                                    # the cooldown now holds the next review at the gate
+    again = run_agents(world.owner, "swing", pd.Timestamp.now(tz="Asia/Kolkata").date(), world.run)
+    assert again["result"] == "hold" and "gate:" in again["reason"]
+
+
+def test_an_edit_is_bound_by_the_range_and_a_rejection_changes_nothing(world, small):
+    pid = a_waiting_proposal(world)
+    with pytest.raises(approval.DecisionRefused, match="outside the allowed range"):
+        decide(world.owner, pid, "edit", decided_by="t_agents_owner", value=9.0)
+    done = decide(world.owner, pid, "edit", decided_by="t_agents_owner", value=3.5)      # further than an agent's step allows
+    assert (done["status"], done["applied_value"]) == ("approved_with_edit", 3.5)
+    assert rows(world.owner, "SELECT setting_values->>'target_r' FROM usr.horizon_versions ORDER BY version_no DESC LIMIT 1")[0][0] == "3.5"
+
+    with user_session(world.owner) as c:                              # start again from version 1 for the rejection
+        c.execute("DELETE FROM usr.horizon_versions WHERE user_id = %s AND version_no > 1", (world.owner,))
+    pid = a_waiting_proposal(world)
+    done = decide(world.owner, pid, "reject", decided_by="t_agents_owner", comment="Not convinced.")
+    assert done["status"] == "rejected" and done["version_id"] is None and done["memory_record"]
+    assert rows(world.owner, "SELECT count(*) FROM usr.horizon_versions")[0][0] == 1
+    assert rows(world.owner, "SELECT body FROM usr.research_records WHERE record_id = %s", done["memory_record"])[0][0] \
+        .count("rejected; nothing was changed") == 1
+
+
+def test_only_the_owner_can_decide(world, small):
+    pid = a_waiting_proposal(world)
+    with pytest.raises(approval.DecisionRefused, match="no proposal"):
+        decide(world.other, pid, "approve", decided_by="t_agents_other")
+    assert rows(world.owner, "SELECT status FROM usr.proposals WHERE proposal_id = %s", pid)[0][0] == "waiting"

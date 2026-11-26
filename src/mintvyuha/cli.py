@@ -12,6 +12,8 @@
   agents-run --user U --run N [--session D]   the end-of-day agent review of a stored run
   agents-show --user U [--id K]            list agent runs, or print one run step by step
   proposals --user U                       list the proposals waiting for, or decided by, that user
+  proposal-decide --user U --id N --approve | --reject | --edit VALUE [--comment "..."]
+                                           that user's decision; approval creates a new parameter version
 """
 import argparse
 import getpass
@@ -207,6 +209,19 @@ def cmd_proposals(args) -> None:
     print(f"\n{len(found)} proposal(s)")
 
 
+def cmd_proposal_decide(args) -> None:
+    from mintvyuha.agents import approval
+    action = "approve" if args.approve else "reject" if args.reject else "edit"
+    with connect() as conn:
+        user_id = store.user_id_for(conn, args.user)
+    try:
+        with user_session(user_id) as c:
+            done = approval.decide(c, user_id, args.id, action, decided_by=args.user, comment=args.comment, value=args.edit)
+    except approval.DecisionRefused as problem:
+        raise SystemExit(f"nothing changed: {problem}")
+    print(json.dumps(done, indent=2))
+
+
 def main(argv: list[str] | None = None) -> None:
     registry.load_plugins()
     parser = argparse.ArgumentParser(prog="mintvyuha", description=__doc__,
@@ -282,6 +297,16 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("proposals", help="list a user's proposals")
     p.add_argument("--user", required=True)
     p.set_defaults(func=cmd_proposals)
+
+    p = sub.add_parser("proposal-decide", help="approve, edit or reject a waiting proposal")
+    p.add_argument("--user", required=True)
+    p.add_argument("--id", type=int, required=True)
+    how = p.add_mutually_exclusive_group(required=True)
+    how.add_argument("--approve", action="store_true")
+    how.add_argument("--reject", action="store_true")
+    how.add_argument("--edit", type=float, metavar="VALUE", help="approve, applying this value instead")
+    p.add_argument("--comment")
+    p.set_defaults(func=cmd_proposal_decide)
 
     args = parser.parse_args(argv)
     args.func(args)
