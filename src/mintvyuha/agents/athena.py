@@ -31,17 +31,27 @@ def _sentence(text: str) -> str:
     return text.strip().rstrip(".") + "."
 
 
-def decision_text(c: dict, regime: str, margin: float) -> str:
+def decision_text(c: dict, regime: str, margin: float, backtest: dict | None = None) -> str:
     """The text shown to the user, built from a fixed template (AGT-092)."""
     return (f"Change {c['variable_id']} from {c['current']:g} to {c['new_value']:g} (allowed {c['low']:g} to {c['high']:g}, "
             f"largest step {c['max_step']:g}, tier {c['tier']}). "
             f"Applies: {_sentence(c['applies_when'])} Revert when: {_sentence(c['revert_when'])} "
             f"Why: {_sentence(c['claim'])} Evidence: {', '.join(c['evidence'])}. "
             f"Market regime at the time: {regime}. Themis score {c['themis_score']}, {margin} above Hold. "
+            f"{_tested(backtest)}"
             f"It applies to plans made after you approve it; open trades are not changed.")
 
 
-def run_athena(run: AgentRun, regime: dict, judged: list[dict], records: dict[str, dict]) -> dict:
+def _tested(backtest: dict | None) -> str:
+    if not backtest:
+        return ""
+    held = backtest["comparison"]["held_out"]
+    return (f"Backtest on held-out trades: {held['baseline']['expectancy_r']:+.2f}R before ({held['baseline']['trades']} trades), "
+            f"{held['variant']['expectancy_r']:+.2f}R after ({held['variant']['trades']} trades). ")
+
+
+def choose(run: AgentRun, judged: list[dict]) -> dict:
+    """The pick: best change by score, only if it beats Hold by the margin and still passes the registry checks."""
     best, hold, margin, why_hold = pick(judged)
     run.log("athena", "rule", "pick by score and margin", {"margin_needed": MARGIN},
             {"picked": best and best["option"], "hold_score": hold["themis_score"], "margin": margin, "hold_reason": why_hold})
@@ -52,14 +62,21 @@ def run_athena(run: AgentRun, regime: dict, judged: list[dict], records: dict[st
     problem = "it is no longer a variable an agent may propose" if variable is None else check_change(variable, best["new_value"])
     if problem:
         raise Hold(f"Athena: the picked change failed the final check: {problem}")
+    return {**best, "owner": variable.owner, "current": variable.current, "hold_score": hold["themis_score"],
+            "hold_parts": hold["parts"], "margin": margin}
+
+
+def send(run: AgentRun, regime: dict, picked: dict, records: dict[str, dict], backtest: dict) -> dict:
+    """Store the one option for the user, with its evidence and its backtest (AGT-083, AGT-090)."""
     proposal = {
-        "variable_id": best["variable_id"], "owner": variable.owner, "current_value": variable.current,
-        "new_value": best["new_value"], "low": variable.low, "high": variable.high, "max_step": variable.max_step,
-        "tier": variable.tier, "themis_score": best["themis_score"], "hold_score": hold["themis_score"], "margin": margin,
-        "applies_when": best["applies_when"], "revert_when": best["revert_when"],
-        "decision_text": decision_text(best, regime["regime"], margin),
-        "evidence": {"records": [records[i] for i in best["evidence"] if i in records], "parts": best["parts"],
-                     "hold_parts": hold["parts"], "diagnosis": best["diagnosis"]},
+        "variable_id": picked["variable_id"], "owner": picked["owner"], "current_value": picked["current"],
+        "new_value": picked["new_value"], "low": picked["low"], "high": picked["high"], "max_step": picked["max_step"],
+        "tier": picked["tier"], "themis_score": picked["themis_score"], "hold_score": picked["hold_score"],
+        "margin": picked["margin"], "applies_when": picked["applies_when"], "revert_when": picked["revert_when"],
+        "decision_text": decision_text(picked, regime["regime"], picked["margin"], backtest),
+        "evidence": {"records": [records[i] for i in picked["evidence"] if i in records], "parts": picked["parts"],
+                     "hold_parts": picked["hold_parts"], "diagnosis": picked["diagnosis"]},
+        "backtest": backtest,
     }
     stored = run.need("athena", "proposal_write", proposal)
     return {**proposal, "proposal_id": stored["proposal_id"], "status": "waiting"}

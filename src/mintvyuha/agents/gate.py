@@ -10,6 +10,7 @@ import pandas as pd
 
 from mintvyuha.agents import llm
 from mintvyuha.config import AGENTS, SETTINGS
+from mintvyuha.data.bars import window_start  # noqa: F401  (also used by Clio)
 
 
 @dataclass(frozen=True)
@@ -42,15 +43,6 @@ def check(f: GateFacts) -> list[str]:
     if f.days_since_change is not None and f.days_since_change < a["cooldown_days"]:
         reasons.append(f"a parameter changed {f.days_since_change} days ago; the cooldown is {a['cooldown_days']} days")
     return reasons
-
-
-def window_start(c, session, sessions: int):
-    """The first of the last `sessions` trading days up to `session`."""
-    rows = c.execute(
-        "SELECT DISTINCT (ts AT TIME ZONE 'Asia/Kolkata')::date AS day FROM market.bars_1d "
-        "WHERE ts < %s::date + 1 AND ts >= %s::date - %s ORDER BY day DESC LIMIT %s",
-        (session, session, sessions * 2 + 10, sessions)).fetchall()
-    return rows[-1][0] if rows else session
 
 
 def gather(c, run) -> GateFacts:

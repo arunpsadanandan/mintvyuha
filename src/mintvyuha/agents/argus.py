@@ -1,41 +1,11 @@
 """Argus, the Market Analyst: labels the market regime by rule; the model only explains it (FSD AGT-040 to AGT-042)."""
 from __future__ import annotations
 
-import pandas as pd
 from pydantic import BaseModel, Field
 
 from mintvyuha.agents.run import AgentRun, Hold, Points, Text
-from mintvyuha.config import AGENTS
 from mintvyuha.data.db import user_session
-
-REGIMES = ("trend_up", "trend_down", "sideways", "high_volatility", "crash_window")
-
-
-def classify(days: list[dict]) -> tuple[str, dict]:
-    """The regime from the equal-weight index. Checked in order of severity; the first rule that fits wins."""
-    r = AGENTS["regime"]
-    frame = pd.DataFrame(days)
-    move, level = frame["move_pct"], frame["level"]
-    worst_day = float(move.tail(5).min())
-    five_day = float((level.iloc[-1] / level.iloc[-6] - 1) * 100) if len(level) > 5 else 0.0
-    vol_10, vol_60 = float(move.tail(10).std()), float(move.tail(60).std())
-    twenty_day = float((level.iloc[-1] / level.iloc[-21] - 1) * 100) if len(level) > 20 else 0.0
-    sma_20, sma_50 = float(level.tail(20).mean()), float(level.tail(50).mean())
-    last = float(level.iloc[-1])
-    measures = {"worst_day_of_5_pct": round(worst_day, 2), "move_5d_pct": round(five_day, 2),
-                "move_20d_pct": round(twenty_day, 2), "vol_10d": round(vol_10, 3), "vol_60d": round(vol_60, 3),
-                "level": round(last, 2), "sma_20": round(sma_20, 2), "sma_50": round(sma_50, 2),
-                "sessions_used": len(frame)}
-    if worst_day <= r["crash_day_pct"] or five_day <= r["crash_5d_pct"]:
-        return "crash_window", measures
-    if vol_60 > 0 and vol_10 >= r["high_vol_ratio"] * vol_60:
-        return "high_volatility", measures
-    if twenty_day >= r["trend_20d_pct"] and last > sma_20 > sma_50:
-        return "trend_up", measures
-    if twenty_day <= -r["trend_20d_pct"] and last < sma_20 < sma_50:
-        return "trend_down", measures
-    return "sideways", measures
-
+from mintvyuha.engine.regime import MIN_SESSIONS, REGIMES, classify  # noqa: F401  (re-exported)
 
 class RegimeNote(BaseModel):
     summary: Text
@@ -50,7 +20,7 @@ Return ONLY a JSON object: {"summary": "<at most 80 words>", "watch_for": ["<up 
 
 def run_argus(run: AgentRun) -> dict:
     index = run.need("argus", "market_index", {"days": 120})
-    if len(index["days"]) < 25:
+    if len(index["days"]) < MIN_SESSIONS:
         raise Hold(f"only {len(index['days'])} sessions of market data: too few to label the regime")
     regime, measures = classify(index["days"])
     with user_session(run.user_id) as c:

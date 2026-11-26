@@ -111,3 +111,12 @@ def trading_days(conn, start, end) -> list:
     with conn.cursor() as cur:
         cur.execute(sql, (lo, hi))
         return [r[0] for r in cur.fetchall()]
+
+
+def window_start(c, session, sessions: int):
+    """The first of the last `sessions` trading days up to `session`."""
+    rows = c.execute(
+        "SELECT DISTINCT (ts AT TIME ZONE 'Asia/Kolkata')::date AS day FROM market.bars_1d "
+        "WHERE ts < %s::date + 1 AND ts >= %s::date - %s ORDER BY day DESC LIMIT %s",
+        (session, session, sessions * 2 + 10, sessions)).fetchall()
+    return rows[-1][0] if rows else session

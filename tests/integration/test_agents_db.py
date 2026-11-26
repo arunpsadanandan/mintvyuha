@@ -22,10 +22,30 @@ from mintvyuha.engine.planner import Plan
 from mintvyuha.engine.settings import SWING
 from mintvyuha.engine.simulator import Simulator
 from mintvyuha.graph.supervisor import run_agents
+from mintvyuha.strategies import registry
+from mintvyuha.strategies.base import TimeframeNeed
+from mintvyuha.tools import readers
 
 KEY = "t_agents_strategy"
 NAMES = ("t_agents_owner", "t_agents_other")
 SESSION = "2026-09-02"
+EARLIER = "2026-07-01"
+
+
+class TestStrategy:
+    """Just enough of a strategy for the catalog and the registry: no parameters, no setups."""
+    __test__ = False
+    key, name, rule_version, horizons, score_range, exit_mode = KEY, "Test strategy", "0.1", ("swing",), (0, 10), "trailing"
+    description = {"idea": "", "setup": "", "entry_exit": "", "avoid": ""}
+
+    def param_defs(self):
+        return ()
+
+    def timeframes(self, horizon, params):
+        return (TimeframeNeed("1D", 30, "setup"),)
+
+    def find_setups(self, symbol, horizon, bars, params, as_of):
+        return []
 
 
 def _ready() -> bool:
@@ -54,15 +74,20 @@ def _bars(day, rows):
 
 @pytest.fixture(scope="module")
 def world():
-    """The owner has a stored run with three losing trades, entered 1 Sep and stopped out by 2 Sep."""
+    """The owner has a stored run: three losing trades on 1 Jul, and three entered 1 Sep and stopped out by 2 Sep."""
     with connect() as conn:
         _clean(conn)
         ids = {n: conn.execute("INSERT INTO app.users (username, role) VALUES (%s, 'trader') RETURNING user_id",
                                (n,)).fetchone()[0] for n in NAMES}
         store.publish_strategy(conn, SimpleNamespace(key=KEY, name="Test strategy", rule_version="0.1"))
-    symbols = ("T_AAA", "T_BBB", "T_CCC")
-    plans = [Plan(s, KEY, "swing", "1D", "long", 100.0, 98.0, 104.0, 100, 2.0, 8.0, i + 1, None) for i, s in enumerate(symbols)]
+    registry.register(TestStrategy())                  # the backtest tool looks the run's strategy up by key
+    symbols, older = ("T_AAA", "T_BBB", "T_CCC"), ("T_DDD", "T_EEE", "T_FFF")
+    make = lambda names: [Plan(s, KEY, "swing", "1D", "long", 100.0, 98.0, 104.0, 100, 2.0, 8.0, i + 1, None)
+                          for i, s in enumerate(names)]
+    plans = make(symbols)
     sim = Simulator(SWING)
+    # three older trades, entered and stopped on 1 Jul: before the review window, so they are the held-out trades
+    sim.run_session(EARLIER, make(older), {s: _bars(EARLIER, [(100.5, 100.8, 97.0, 97.5)]) for s in older}, {})
     sim.run_session("2026-09-01", plans, {s: _bars("2026-09-01", [(101, 101.2, 99.9, 100.5)]) for s in symbols},
                     {s: (100.5, 1.0) for s in symbols})
     sim.run_session(SESSION, [], {s: _bars(SESSION, [(100, 100.2, 97.0, 97.5)]) for s in symbols},
@@ -73,10 +98,11 @@ def world():
         hv, _ = store.active_horizon_version(c, owner, "swing", {})
         account = store.paper_account(c, owner, "swing", SWING.capital)
         run = store.save_run(c, owner, kind="backtest", horizon="swing", strategy_key=KEY, strategy_version_id=sv,
-                             horizon_version_id=hv, account_id=account, date_from="2026-09-01", date_to=SESSION,
+                             horizon_version_id=hv, account_id=account, date_from=EARLIER, date_to=SESSION,
                              started_at=datetime.now(timezone.utc), sim=sim)
-        trade_ids = [r[0] for r in c.execute("SELECT position_id FROM usr.positions ORDER BY 1")]
+        trade_ids = [r[0] for r in c.execute("SELECT position_id FROM usr.positions WHERE entry_ts >= '2026-09-01' ORDER BY 1")]
     yield SimpleNamespace(owner=owner, other=ids[NAMES[1]], run=run, trade_ids=trade_ids)
+    registry.unregister(KEY)
     with connect() as conn:
         _clean(conn)
 
@@ -84,8 +110,9 @@ def world():
 @pytest.fixture
 def small(world, monkeypatch, tmp_path):
     """Three trades are enough to judge in these tests; each test starts with no earlier agent runs."""
-    for key, value in {"min_trades": 3, "min_sessions": 1, "min_slice_trades": 3}.items():
+    for key, value in {"min_trades": 3, "min_sessions": 1, "min_slice_trades": 3, "backtest_min_trades": 3}.items():
         monkeypatch.setitem(AGENTS, key, value)
+    monkeypatch.setattr(readers, "run_backtest", backtest_giving(+0.5))      # the change helps the held-out trades
     monkeypatch.setitem(PATHS, "traces_dir", tmp_path)
     pytest.importorskip("chromadb")                    # Metis needs research memory: a small one, built here
     kb = tmp_path / "kb"
@@ -101,6 +128,18 @@ def small(world, monkeypatch, tmp_path):
     yield
     llm.set_transport(None)
     memory.set_embedder(None)
+
+
+def backtest_giving(held_out_r):
+    """Stand-in for the real backtest (which needs market data for the test symbols): the three held-out
+    trades end at `held_out_r` each, the three in the review window are unchanged."""
+    def run(conn, strategy_key, horizon, settings, params, date_from, date_to, **options):
+        assert settings.target_r == 2.5 and str(date_to) == SESSION         # the change is applied; the clock is kept
+        at = lambda day: pd.Timestamp(f"{day} 09:20", tz="Asia/Kolkata")
+        closed = ([SimpleNamespace(entry_ts=at(EARLIER), pnl_r=held_out_r)] * 3
+                  + [SimpleNamespace(entry_ts=at("2026-09-01"), pnl_r=-0.775)] * 3)
+        return SimpleNamespace(closed=closed), {}
+    return run
 
 
 SEEDS = """
@@ -180,8 +219,11 @@ def test_a_full_review_ends_in_a_finding_with_every_step_recorded(world, small):
         world.owner, "SELECT variable_id, current_value::float8, new_value::float8, tier, themis_score::float8, "
         "margin::float8, status, decision_text, backtest IS NOT NULL FROM usr.proposals WHERE agent_run_id = %s",
         out["agent_run_id"])
-    assert (variable, old, new, tier, status, tested) == ("swing.target_r", 2.0, 2.5, "T2", "waiting", False)
+    assert (variable, old, new, tier, status, tested) == ("swing.target_r", 2.0, 2.5, "T2", "waiting", True)
     assert (score, margin) == (0.8, 0.31) and "from 2 to 2.5" in text and "OUT-001" in text
+    assert "Backtest on held-out trades: -" in text and "R before (3 trades), +0.50R after (3 trades)." in text
+    held = state["backtest"]["comparison"]["held_out"]
+    assert state["backtest"]["passed"] and held["baseline"]["trades"] == 3 and held["change_r"] > 1.5
     assert state["proposal"]["proposal_id"] and [o["option"] for o in state["judged"]] == ["C1", "HOLD"]
 
     steps = rows(world.owner, "SELECT agent, kind, name FROM usr.agent_steps WHERE agent_run_id = %s ORDER BY seq",
@@ -190,6 +232,7 @@ def test_a_full_review_ends_in_a_finding_with_every_step_recorded(world, small):
     assert ("clio", "tool", "scorecards_write") in steps and ("clio", "llm", "review step 2") in steps
     assert ("metis", "tool", "research_memory_search") in steps and ("metis", "rule", "level 2 code checks") in steps
     assert ("themis", "rule", "weighted scores") in steps and ("athena", "tool", "proposal_write") in steps
+    assert ("themis", "tool", "backtest_change") in steps and ("themis", "rule", "backtest pass rule") in steps
     assert len(rows(world.owner, "SELECT 1 FROM usr.llm_calls WHERE ok")) == 6
     assert len(rows(world.owner, "SELECT 1 FROM usr.scorecards WHERE flagged")) >= 1
     assert (small is None) and open(out["trace_file"]).read().count("\n") == out["steps"]
@@ -317,3 +360,13 @@ def test_when_themis_scores_every_change_below_half_the_run_holds(world, small):
     script(REGIME, finding(world.trade_ids), L1, L2, harsh)
     out = run_agents(world.owner, "swing", SESSION, world.run)
     assert out["result"] == "hold" and "no change scored 0.5 or more" in out["reason"]
+
+
+def test_a_change_the_backtest_does_not_support_ends_in_hold_with_the_numbers_kept(world, small, monkeypatch):
+    monkeypatch.setattr(readers, "run_backtest", backtest_giving(-2.0))      # the change makes held-out trades worse
+    script(REGIME, finding(world.trade_ids), L1, L2, VERDICT)
+    out = run_agents(world.owner, "swing", SESSION, world.run)
+    assert out["result"] == "hold" and "the backtest refused swing.target_r to 2.5" in out["reason"]
+    (state,) = rows(world.owner, "SELECT state FROM usr.agent_runs WHERE agent_run_id = %s", out["agent_run_id"])[0]
+    assert state["backtest"]["passed"] is False and state["backtest"]["comparison"]["held_out"]["change_r"] < 0
+    assert rows(world.owner, "SELECT count(*) FROM usr.proposals WHERE agent_run_id = %s", out["agent_run_id"])[0][0] == 0

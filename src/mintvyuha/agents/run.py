@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import time
+from contextlib import contextmanager
 from typing import Annotated, Any, TypeVar
 
 import pandas as pd
@@ -52,6 +53,7 @@ class AgentRun:
         self.seq = self.llm_calls = 0
         self.cost = 0.0
         self.started = time.monotonic()
+        self.off_clock = 0.0                # seconds spent in long deterministic work, not counted against the limit
         with user_session(user_id) as c:
             self.id = c.execute(
                 "INSERT INTO usr.agent_runs (user_id, horizon, session, source_run_id) VALUES (%s,%s,%s,%s) "
@@ -84,6 +86,16 @@ class AgentRun:
             result = tools.call(ctx, name, args)
         self.log(agent, "tool", name, args or {}, result, int((time.monotonic() - started) * 1000))
         return result
+
+    @contextmanager
+    def off_the_clock(self):
+        """Work inside this block (a backtest takes minutes) does not count against the run's time limit,
+        which exists to cap time spent with the model."""
+        started = time.monotonic()
+        try:
+            yield
+        finally:
+            self.off_clock += time.monotonic() - started
 
     def need(self, agent: str, name: str, args: dict | None = None) -> dict:
         """A tool result the run cannot go on without: its data, or Hold. Never a guess."""
@@ -123,7 +135,7 @@ class AgentRun:
         """One counted model call, inside the run's limits and the spending caps."""
         if self.llm_calls >= AGENTS["max_llm_calls"]:
             raise Hold(f"the limit of {AGENTS['max_llm_calls']} LLM calls per run was reached")
-        if time.monotonic() - self.started > AGENTS["max_seconds"]:
+        if time.monotonic() - self.started - self.off_clock > AGENTS["max_seconds"]:
             raise Hold(f"the limit of {AGENTS['max_seconds']} seconds per run was reached")
         self.llm_calls += 1
         started = time.monotonic()

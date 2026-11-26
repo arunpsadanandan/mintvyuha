@@ -15,8 +15,12 @@ from pydantic import BaseModel, Field
 
 from mintvyuha.data import memory
 from mintvyuha.config import AGENTS
-from mintvyuha.data.bars import BAR_LENGTH, IST, load_for_needs
+from mintvyuha.data.bars import BAR_LENGTH, IST, load_for_needs, window_start
+from mintvyuha.engine.backtest import run_backtest
+from mintvyuha.engine.compare import compare
+from mintvyuha.engine.regime import label_sessions
 from mintvyuha.engine.settings import settings_from
+from mintvyuha.strategies.base import resolve_params
 from mintvyuha.engine.variables import build_registry, proposable
 from mintvyuha.strategies import registry as strategy_registry
 from mintvyuha.tools.base import ToolContext, ToolError, tool
@@ -234,9 +238,8 @@ class IndexArgs(BaseModel):
     days: int = Field(90, ge=30, le=400, description="calendar days back from the run's clock")
 
 
-@tool("market_index", "Equal-weight index of all stocks: each day's median move and the index level, as of the clock.",
-      IndexArgs, agents=("argus",))
-def market_index(ctx: ToolContext, c, a: IndexArgs) -> dict:
+def index_days(c, start: pd.Timestamp, as_of: pd.Timestamp) -> list[dict]:
+    """The equal-weight index, one row per session: the median move of all stocks and the running level."""
     rows = c.execute(
         """
         WITH moves AS (
@@ -245,13 +248,20 @@ def market_index(ctx: ToolContext, c, a: IndexArgs) -> dict:
             FROM market.bars_1d WHERE ts >= %s AND ts <= %s)
         SELECT day, (percentile_cont(0.5) WITHIN GROUP (ORDER BY move))::float8, count(*)
         FROM moves WHERE move IS NOT NULL GROUP BY day ORDER BY day
-        """, (ctx.as_of - pd.Timedelta(days=a.days), ctx.as_of - BAR_LENGTH["1D"])).fetchall()
-    if len(rows) < 2:
-        raise ToolError("no_data", f"no daily bars in the {a.days} days up to {ctx.as_of}")
+        """, (start, as_of - BAR_LENGTH["1D"])).fetchall()
     level, days = 100.0, []
     for day, move, stocks in rows[1:]:                    # the first day only has moves for stocks listed mid-window
         level *= 1 + move
         days.append({"day": day, "move_pct": round(move * 100, 3), "level": round(level, 3), "stocks": stocks})
+    return days
+
+
+@tool("market_index", "Equal-weight index of all stocks: each day's median move and the index level, as of the clock.",
+      IndexArgs, agents=("argus",))
+def market_index(ctx: ToolContext, c, a: IndexArgs) -> dict:
+    days = index_days(c, ctx.as_of - pd.Timedelta(days=a.days), ctx.as_of)
+    if not days:
+        raise ToolError("no_data", f"no daily bars in the {a.days} days up to {ctx.as_of}")
     return {"as_of": ctx.as_of, "days": days}
 
 
@@ -348,6 +358,7 @@ class ProposalArgs(BaseModel):
     revert_when: str
     decision_text: str
     evidence: dict
+    backtest: dict | None = None
 
 
 @tool("proposal_write", "Store the one option this run sends the user. It waits for the user's decision.",
@@ -359,9 +370,58 @@ def proposal_write(ctx: ToolContext, c, a: ProposalArgs) -> dict:
         raise ToolError("already_sent", "this run has already sent its one option")          # AGT-083
     row = c.execute(
         "INSERT INTO usr.proposals (user_id, agent_run_id, horizon, session, variable_id, owner, current_value, new_value, "
-        "low, high, max_step, tier, themis_score, hold_score, margin, applies_when, revert_when, decision_text, evidence) "
-        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING proposal_id",
+        "low, high, max_step, tier, themis_score, hold_score, margin, applies_when, revert_when, decision_text, evidence, "
+        "backtest) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING proposal_id",
         (ctx.user_id, ctx.run_id, ctx.horizon, ctx.as_of.tz_convert(IST).date(), a.variable_id, a.owner, a.current_value,
          a.new_value, a.low, a.high, a.max_step, a.tier, a.themis_score, a.hold_score, a.margin, a.applies_when,
-         a.revert_when, a.decision_text, Jsonb(a.evidence))).fetchone()
+         a.revert_when, a.decision_text, Jsonb(a.evidence), None if a.backtest is None else Jsonb(a.backtest))).fetchone()
     return {"proposal_id": row[0], "status": "waiting"}
+
+
+# ----------------------------------------------------------------------------- backtest of a change (TOL-008)
+class BacktestArgs(BaseModel):
+    variable_id: str
+    new_value: float
+
+
+@tool("backtest_change", "Backtest ONE proposed change over the period of the run under review and compare it with that run.",
+      BacktestArgs, agents=("themis",))
+def backtest_change(ctx: ToolContext, c, a: BacktestArgs) -> dict:
+    """The run under review is the baseline, so only the changed version is run. Nothing is stored and no
+    parameter is changed: the new value exists only inside this test."""
+    run = c.execute(
+        "SELECT r.strategy_key, r.horizon, r.date_from, r.date_to, r.summary->>'drawdown_stop', sv.param_values, "
+        "hv.setting_values FROM usr.runs r JOIN usr.strategy_versions sv ON sv.version_id = r.strategy_version_id "
+        "JOIN usr.horizon_versions hv ON hv.version_id = r.horizon_version_id WHERE r.user_id = %s AND r.run_id = %s",
+        (ctx.user_id, ctx.source_run_id)).fetchone()
+    if run is None:
+        raise ToolError("no_run", "there is no stored run under review to compare with")
+    strategy_key, horizon, date_from, date_to, stop, param_values, setting_values = run
+    owner, _, key = a.variable_id.partition(".")
+    strategy_registry.load_plugins()
+    strategy = strategy_registry.get(strategy_key)
+    try:
+        if owner == horizon:                                   # a framework setting
+            setting_values = {**setting_values, key: a.new_value}
+        elif owner == strategy_key:                            # one of the strategy's own parameters
+            param_values = {**param_values, key: a.new_value}
+        else:
+            raise ValueError(f"{a.variable_id} does not belong to this run's horizon or strategy")
+        settings = settings_from(horizon, setting_values)
+        params = resolve_params(strategy, horizon, param_values)
+    except ValueError as problem:
+        raise ToolError("bad_change", str(problem)) from None
+
+    clock_day = ctx.as_of.tz_convert(IST).date()               # never test on data after the run's clock
+    date_to = min(date_to, clock_day)
+    sim, _ = run_backtest(c, strategy_key, horizon, settings, params, date_from, date_to,
+                          workers=AGENTS["backtest_workers"], drawdown_stop=(stop != "off"), say=lambda *_: None)
+    variant = [{"entry_date": pd.Timestamp(t.entry_ts).tz_convert(IST).date(), "pnl_r": float(t.pnl_r)} for t in sim.closed]
+    baseline = [{"entry_date": d, "pnl_r": r} for d, r in c.execute(
+        "SELECT (entry_ts AT TIME ZONE 'Asia/Kolkata')::date, pnl_r::float8 FROM usr.positions "
+        "WHERE user_id = %s AND run_id = %s AND status = 'closed' AND exit_ts <= %s",
+        (ctx.user_id, ctx.source_run_id, ctx.as_of)).fetchall()]
+    regimes = label_sessions(index_days(c, pd.Timestamp(date_from).tz_localize(IST) - pd.Timedelta(days=150), ctx.as_of))
+    review_from = window_start(c, clock_day, AGENTS["window_sessions"])
+    return {"change": {"variable_id": a.variable_id, "new_value": a.new_value}, "period": {"from": date_from, "to": date_to},
+            "comparison": compare(baseline, variant, review_from, regimes)}

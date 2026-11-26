@@ -39,6 +39,10 @@ min_slice_trades = 10     # a slice with fewer trades is never flagged
 band_low_r = -0.10        # expectancy band, in R; a slice outside it gets a drift flag
 band_high_r = 0.30
 data_fault_ratio = 0.30   # a trade entered this far from that day's close is treated as a data fault
+backtest_workers = 5       # processes used when Themis backtests a proposed change
+backtest_min_trades = 5    # held-out trades needed, before and after, to judge a change (FSD AGT-074)
+backtest_min_gain_r = 0.05 # held-out expectancy must improve by at least this, in R
+backtest_regime_limit_r = 0.10   # no market regime may get worse by more than this, in R
 
 [agents.regime]           # rules on the equal-weight index of all stocks (FSD AGT-040, AGT-041)
 crash_day_pct = -3.0      # one day this bad, or ...

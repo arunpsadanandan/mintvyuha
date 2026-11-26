@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from mintvyuha.agents.metis import Score
 from mintvyuha.agents.run import AgentRun, Hold, Text
+from mintvyuha.engine.compare import passes
 
 WEIGHTS = {"evidence_support": 0.35, "regime_fit": 0.25, "contradiction": 0.20, "risk": 0.20}   # AGT-071
 KEEP_AT = 0.5                 # options scoring lower are pruned (AGT-072)
@@ -111,3 +112,24 @@ def run_themis(run: AgentRun, regime: dict, review: dict, advice: dict, records:
     if parts.get(HOLD) is None:
         raise Hold("Themis did not score Hold, so no change can be compared with it")
     return judged
+
+
+def test_change(run: AgentRun, picked: dict) -> dict:
+    """Backtest the picked change against the run under review (AGT-074). Pass, or Hold with every reason.
+    The backtest takes minutes and calls no model, so it runs off the run's clock."""
+    with run.off_the_clock():
+        result = run.need("themis", "backtest_change", {"variable_id": picked["variable_id"], "new_value": picked["new_value"]})
+    passed, reasons = passes(result["comparison"])
+    outcome = {**result, "passed": passed, "reasons": reasons}
+    run.log("themis", "rule", "backtest pass rule", {"change": result["change"]}, {"passed": passed, "reasons": reasons})
+    if not passed:
+        raise HoldWithBacktest(f"Themis: the backtest refused {picked['variable_id']} to {picked['new_value']:g}: "
+                               + "; ".join(reasons), outcome)
+    return outcome
+
+
+class HoldWithBacktest(Hold):
+    """A Hold that still carries the backtest, so the numbers are stored with the run."""
+    def __init__(self, reason: str, backtest: dict):
+        super().__init__(reason)
+        self.backtest = backtest
