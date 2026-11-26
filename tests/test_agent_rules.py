@@ -124,3 +124,30 @@ def test_a_label_with_extra_words_is_read_as_its_label_and_an_unknown_one_is_ref
     assert read("threshold: stop distance too tight") == "threshold" and read("Market Event") == "market_event"
     with pytest.raises(ValidationError):
         read("probably the stops")
+
+
+# ---- the model service is a setting
+def test_openrouter_extras_are_sent_only_to_openrouter(monkeypatch):
+    from mintvyuha.config import LLM
+    assert llm.uses_openrouter() and "provider" in llm.request_extras()
+    monkeypatch.setitem(LLM, "base_url", "https://api.example.com/v1")
+    assert not llm.uses_openrouter() and llm.request_extras() == {}
+
+
+def test_cost_comes_from_the_service_or_from_prices_or_is_zero(monkeypatch):
+    from mintvyuha.config import LLM
+    assert llm.call_cost(0.0123, 1000, 1000) == 0.0123                   # the service's own figure wins
+    assert llm.call_cost(None, 2_000, 1_000) == 0.0                      # no figure, no prices: the token cap protects
+    monkeypatch.setitem(LLM, "price_in_per_million", 1.0)
+    monkeypatch.setitem(LLM, "price_out_per_million", 5.0)
+    assert llm.call_cost(None, 2_000, 1_000) == pytest.approx(0.007)     # 2,000 x $1 + 1,000 x $5, per million
+
+
+def test_only_the_key_is_required_whatever_the_service(monkeypatch):
+    from mintvyuha.config import LLM
+    monkeypatch.setattr(llm, "LLM_API_KEY", "test-key")
+    monkeypatch.setitem(LLM, "base_url", "https://api.example.com/v1")
+    llm.check_setup()                                                    # no prices set: still allowed
+    monkeypatch.setattr(llm, "LLM_API_KEY", "")
+    with pytest.raises(llm.LLMFailed, match="LLM_API_KEY"):
+        llm.check_setup()

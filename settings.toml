@@ -1,19 +1,26 @@
 # MintVyuha non-secret settings (committed).
 # The only secret needed to run the project is the LLM key in .env (see .env.example).
 
+# Any service with an OpenAI-compatible endpoint works. The key goes in .env as LLM_API_KEY.
+# To use another service, change base_url and model. Nothing else is required.
 [llm]
 base_url = "https://openrouter.ai/api/v1"
 model = "minimax/minimax-m3.1-flash"
 temperature = 0.0
 timeout_seconds = 40
+# Optional: US dollars per million tokens, for a service that does not report the cost of a call
+# (OpenRouter does). Left out, such calls are recorded at $0 and the daily token cap below limits use.
+# price_in_per_million = 0.00
+# price_out_per_million = 0.00
 
-[llm.provider]            # OpenRouter provider routing (FSD LLM-003)
+[llm.provider]            # OpenRouter only: its provider routing (FSD LLM-003). Ignored for other services.
 data_collection = "deny"  # only providers that do not collect prompts
 ignore = ["gmicloud"]
 
 [llm_budget]              # US dollars (FSD LLM-004). A user may set lower caps of their own.
 month_all_users = 12.0
 day_per_user = 1.0
+day_tokens_per_user = 1000000   # works on any service, with or without prices; about 30 agent reviews
 
 [agents]
 max_llm_calls = 12        # per run (FSD AGT-007); reaching a limit ends the run in Hold

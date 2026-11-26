@@ -157,6 +157,17 @@ def test_the_kill_switch_and_the_spending_cap_stop_a_run_at_the_gate(world, smal
     assert out["result"] == "hold" and "spending cap" in out["reason"] and out["llm_calls"] == 0
 
 
+def test_the_daily_token_cap_stops_a_run_even_when_calls_cost_nothing(world, small, monkeypatch):
+    from mintvyuha.config import LLM_BUDGET
+    monkeypatch.setitem(LLM_BUDGET, "day_tokens_per_user", 1000)
+    with user_session(world.owner) as c:                         # a service that reports no cost: $0, 1,500 tokens
+        c.execute("INSERT INTO usr.llm_calls (user_id, agent, model, prompt_tokens, completion_tokens, cost_usd, ok) "
+                  "VALUES (%s, 'check', 'm', 1200, 300, 0, true)", (world.owner,))
+    script()
+    out = run_agents(world.owner, "swing", SESSION, world.run)
+    assert out["result"] == "hold" and "spending cap" in out["reason"] and out["llm_calls"] == 0
+
+
 def test_an_unreadable_answer_gets_one_repair_request_then_hold(world, small):
     broken = '{"thought": "the "tight" stops", "action": null}'
     script(REGIME, broken, finding(world.trade_ids))                    # repaired on the second try
