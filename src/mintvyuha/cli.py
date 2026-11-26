@@ -75,8 +75,13 @@ def cmd_user_password(args) -> None:
     first = getpass.getpass(f"New password for {args.user} (at least {auth.MIN_PASSWORD_LENGTH} characters): ")
     if first != getpass.getpass("Type it again: "):
         raise SystemExit("the two entries do not match; nothing changed")
-    with connect() as conn:
-        auth.set_password(conn, args.user, first)
+    if len(first) < auth.MIN_PASSWORD_LENGTH:
+        raise SystemExit(f"nothing changed: the password must be at least {auth.MIN_PASSWORD_LENGTH} characters")
+    try:
+        with connect() as conn:
+            auth.set_password(conn, args.user, first)
+    except ValueError as problem:                       # too short, or no such user: say so plainly
+        raise SystemExit(f"nothing changed: {problem}")
     print(f"password set for {args.user}")
 
 
