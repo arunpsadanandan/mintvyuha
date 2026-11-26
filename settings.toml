@@ -16,6 +16,11 @@ timeout_seconds = 40
 [llm.provider]            # OpenRouter only: its provider routing (FSD LLM-003). Ignored for other services.
 data_collection = "deny"  # only providers that do not collect prompts
 ignore = ["gmicloud"]
+# One provider is pinned so that the same input gives the same answer (decided 26 Nov 2026: two runs on the
+# same trades reached different conclusions when calls were spread over several providers).
+# If this provider is down, an agent run ends in Hold; it does not move to another provider.
+order = ["parasail/fp8"]
+allow_fallbacks = false
 
 [llm_budget]              # US dollars (FSD LLM-004). A user may set lower caps of their own.
 month_all_users = 12.0
