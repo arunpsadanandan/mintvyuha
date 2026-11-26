@@ -49,3 +49,19 @@ def passes(comparison: dict) -> tuple[bool, list[str]]:
         if min(r["baseline"]["trades"], r["variant"]["trades"]) >= need and r["change_r"] < -limit:
             reasons.append(f"regime {r['segment']} got worse by {r['change_r']:+.3f}R; the limit is -{limit:.2f}R")
     return not reasons, reasons
+
+
+def describe(result: dict) -> str:
+    """A tested change in plain words, for research memory: what was measured, and whether it passed."""
+    c, change, period = result["comparison"], result["change"], result["period"]
+    ok, reasons = passes(c)
+
+    def line(s: dict) -> str:
+        b, v = s["baseline"], s["variant"]
+        if b["expectancy_r"] is None or v["expectancy_r"] is None:
+            return f"{s['segment']}: {b['trades']} trades before, {v['trades']} after"
+        return (f"{s['segment']}: {b['expectancy_r']:+.2f}R over {b['trades']} trades before, "
+                f"{v['expectancy_r']:+.2f}R over {v['trades']} after ({s['change_r']:+.2f}R)")
+    return (f"Measured by backtest, {period['from']} to {period['to']}: changing {change['variable_id']} to "
+            f"{change['new_value']:g}. " + ". ".join(line(s) for s in [c["overall"], c["held_out"], *c["regimes"]]) + ". "
+            + ("It passed the test rule." if ok else "It was refused: " + "; ".join(reasons) + "."))

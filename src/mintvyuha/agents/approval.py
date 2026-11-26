@@ -11,7 +11,7 @@ from dataclasses import asdict
 
 from psycopg.types.json import Jsonb
 
-from mintvyuha.data import memory
+from mintvyuha.data import memory, store
 from mintvyuha.engine.settings import DEFAULTS, settings_from
 from mintvyuha.strategies import registry
 from mintvyuha.strategies.base import resolve_params
@@ -23,32 +23,24 @@ class DecisionRefused(Exception):
     """The decision cannot be made as asked. Nothing was changed."""
 
 
-def _new_version(c, user_id: int, p: dict, value: float, decided_by: str) -> tuple[str, int]:
-    """Create the next version with one value changed. Returns (table, version id)."""
-    owner, _, key = p["variable_id"].partition(".")
-    reason = f"proposal {p['proposal_id']}: {p['variable_id']} {p['current_value']:g} to {value:g}; approved by {decided_by}"
-    if p["owner"] == "framework":
-        row = c.execute("SELECT version_no, setting_values FROM usr.horizon_versions WHERE user_id = %s AND horizon = %s "
-                        "ORDER BY version_no DESC LIMIT 1", (user_id, p["horizon"])).fetchone()
-        number, values = row if row else (0, {k: v for k, v in asdict(DEFAULTS[p["horizon"]]).items() if k != "horizon"})
-        values = {**values, key: value}
-        settings_from(p["horizon"], values)                               # refuses an unknown setting
-        vid = c.execute(
-            "INSERT INTO usr.horizon_versions (user_id, horizon, version_no, setting_values, reason, author) "
-            "VALUES (%s,%s,%s,%s,%s,'metis') RETURNING version_id",
-            (user_id, p["horizon"], number + 1, Jsonb(values), reason)).fetchone()[0]
-        return "usr.horizon_versions", vid
+def change_value(c, user_id: int, horizon: str, owner: str, variable_id: str, value: float, reason: str,
+                 author: str) -> tuple[str, int]:
+    """One value changed in a new version, checked against the strategy's or the framework's own rules."""
+    key = variable_id.partition(".")[2]
+    if owner == "framework":
+        defaults = {k: v for k, v in asdict(DEFAULTS[horizon]).items() if k != "horizon"}
+        return store.new_version(c, user_id, horizon, owner, key, value, reason, author, defaults=defaults,
+                                 check=lambda values: settings_from(horizon, values) and None)
     registry.load_plugins()
-    strategy = registry.get(p["owner"])
-    row = c.execute("SELECT version_no, param_values FROM usr.strategy_versions WHERE user_id = %s AND strategy_key = %s "
-                    "AND horizon = %s ORDER BY version_no DESC LIMIT 1", (user_id, p["owner"], p["horizon"])).fetchone()
-    number, values = row if row else (0, resolve_params(strategy, p["horizon"]))
-    values = resolve_params(strategy, p["horizon"], {**values, key: value})    # refuses a value outside its range
-    vid = c.execute(
-        "INSERT INTO usr.strategy_versions (user_id, strategy_key, horizon, version_no, param_values, reason, author) "
-        "VALUES (%s,%s,%s,%s,%s,%s,'metis') RETURNING version_id",
-        (user_id, p["owner"], p["horizon"], number + 1, Jsonb(values), reason)).fetchone()[0]
-    return "usr.strategy_versions", vid
+    strategy = registry.get(owner)
+    return store.new_version(c, user_id, horizon, owner, key, value, reason, author,
+                             defaults=resolve_params(strategy, horizon),
+                             check=lambda values: resolve_params(strategy, horizon, values))
+
+
+def _new_version(c, user_id: int, p: dict, value: float, decided_by: str) -> tuple[str, int]:
+    reason = f"proposal {p['proposal_id']}: {p['variable_id']} {p['current_value']:g} to {value:g}; approved by {decided_by}"
+    return change_value(c, user_id, p["horizon"], p["owner"], p["variable_id"], value, reason, author="metis")
 
 
 def _outcome_text(p: dict, status: str, value: float | None, decided_by: str, comment: str | None) -> str:

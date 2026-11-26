@@ -235,6 +235,10 @@ def test_a_full_review_ends_in_a_finding_with_every_step_recorded(world, small):
     assert ("metis", "tool", "research_memory_search") in steps and ("metis", "rule", "level 2 code checks") in steps
     assert ("themis", "rule", "weighted scores") in steps and ("athena", "tool", "proposal_write") in steps
     assert ("themis", "tool", "backtest_change") in steps and ("themis", "rule", "backtest pass rule") in steps
+    assert ("themis", "tool", "research_finding_write") in steps            # the measurement is now in the user's memory
+    ((kind, body),) = rows(world.owner, "SELECT type, body FROM usr.research_records WHERE record_id = %s",
+                           state["backtest"]["memory_record"])
+    assert kind == "research_finding" and body.startswith("Measured by backtest") and "swing.target_r to 2.5" in body
     assert len(rows(world.owner, "SELECT 1 FROM usr.llm_calls WHERE ok")) == 6
     assert len(rows(world.owner, "SELECT 1 FROM usr.scorecards WHERE flagged")) >= 1
     assert (small is None) and open(out["trace_file"]).read().count("\n") == out["steps"]

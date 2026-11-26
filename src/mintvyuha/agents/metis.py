@@ -69,7 +69,8 @@ class Level2(BaseModel):
 
 # ----------------------------------------------------------------------------- retrieval (code decides what to look up)
 def retrieval_plan(finding: dict, regime: str, variables: list[dict]) -> list[dict]:
-    """One query per diagnostic step, in the fixed order: incidents, market events, findings, then outcomes (KB-007)."""
+    """One query per diagnostic step, in the fixed order: incidents, market events, findings, then the evidence
+    for each candidate variable (KB-007)."""
     strategy = finding["strategy_key"]
     plan = [
         {"step": "1 incidents", "query": "data fault: late or stale prices, trades to exclude before judging",
@@ -79,9 +80,9 @@ def retrieval_plan(finding: dict, regime: str, variables: list[dict]) -> list[di
         {"step": "3 findings", "query": finding["summary"][:300], "record_type": "research_finding",
          "strategy": strategy, "regime": regime},
     ]
-    for v in variables:           # what happened the last times this value was changed, in any regime
-        plan.append({"step": f"4 outcomes {v['id']}", "query": f"result of changing {v['label']} ({v['id']})",
-                     "record_type": "change_outcome", "variable_id": v["id"]})
+    for v in variables:           # everything known about this value, in any regime: its card, past changes, measured tests
+        plan.append({"step": f"4 evidence {v['id']}", "query": f"result of changing {v['label']} ({v['id']})",
+                     "variable_id": v["id"]})
     return plan
 
 

@@ -1,21 +1,6 @@
 # Collection: change outcomes
 # What happened AFTER each approved or tested change. All records are synthetic, written for the demonstration.
 
-- id: OUT-001
-  type: change_outcome
-  variable_id: seiden_sd.buffer_atr_mult
-  strategy: seiden_sd
-  timeframe: 1D
-  regime: high_volatility
-  date: 2026-09-10
-  status: active
-  evidence_count: 18
-  text: >
-    Buffer raised from 0.05 to 0.07 ATR during a volatile, falling market and measured over 18
-    trades: stop-outs in the first session fell from 11 to 7 and the average result improved
-    from minus 0.45R to minus 0.20R. The change was kept for that regime, to be reverted when
-    10-day volatility falls back to its 60-day level.
-
 - id: OUT-002
   type: change_outcome
   variable_id: seiden_sd.min_score

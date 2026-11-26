@@ -17,7 +17,7 @@ from mintvyuha.data import memory
 from mintvyuha.config import AGENTS
 from mintvyuha.data.bars import BAR_LENGTH, IST, load_for_needs, window_start
 from mintvyuha.engine.backtest import run_backtest
-from mintvyuha.engine.compare import compare
+from mintvyuha.engine.compare import compare, describe
 from mintvyuha.engine.regime import label_sessions
 from mintvyuha.engine.settings import settings_from
 from mintvyuha.strategies.base import resolve_params
@@ -425,3 +425,24 @@ def backtest_change(ctx: ToolContext, c, a: BacktestArgs) -> dict:
     review_from = window_start(c, clock_day, AGENTS["window_sessions"])
     return {"change": {"variable_id": a.variable_id, "new_value": a.new_value}, "period": {"from": date_from, "to": date_to},
             "comparison": compare(baseline, variant, review_from, regimes)}
+
+
+# ----------------------------------------------------------------------------- measured results into memory
+class FindingArgs(BaseModel):
+    result: dict = Field(description="what backtest_change returned")
+    strategy: str = "all"
+
+
+@tool("research_finding_write", "Save a measured backtest of a change into the acting user's research memory.",
+      FindingArgs, agents=("themis",), writes=True)
+def research_finding_write(ctx: ToolContext, c, a: FindingArgs) -> dict:
+    """Later reviews then reason from what was measured, not only from seed records."""
+    try:
+        text, change = describe(a.result), a.result["change"]
+        trades = a.result["comparison"]["overall"]["baseline"]["trades"]
+    except (KeyError, TypeError) as problem:
+        raise ToolError("bad_result", f"not a backtest result: {problem}") from None
+    record = memory.add_record(c, ctx.user_id, type="research_finding", variable_id=change["variable_id"], text=text,
+                               source="themis backtest", strategy=a.strategy, timeframe="any", regime="any",
+                               record_date=ctx.as_of.tz_convert(IST).date(), evidence_count=trades)
+    return {"record_id": record}

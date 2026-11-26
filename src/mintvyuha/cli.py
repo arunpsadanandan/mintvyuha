@@ -12,6 +12,9 @@
   agents-run --user U --run N [--session D]   the end-of-day agent review of a stored run
   agents-show --user U [--id K]            list agent runs, or print one run step by step
   proposals --user U                       list the proposals waiting for, or decided by, that user
+  setting-set --user U --id VARIABLE --value V --reason "..."
+                                           that user changes one of their own values by hand; creates a new version
+  memory-add-backtest --user U FILE...     save backtest_change results (JSON files) into that user's research memory
   proposal-decide --user U --id N --approve | --reject | --edit VALUE [--comment "..."]
                                            that user's decision; approval creates a new parameter version
 """
@@ -209,6 +212,51 @@ def cmd_proposals(args) -> None:
     print(f"\n{len(found)} proposal(s)")
 
 
+def cmd_setting_set(args) -> None:
+    import mintvyuha.tools.readers as readers
+    import pandas as pd
+    from mintvyuha.agents import approval
+    from mintvyuha.tools.base import ToolContext
+    with connect() as conn:
+        user_id = store.user_id_for(conn, args.user)
+    with user_session(user_id) as c:
+        ctx = ToolContext(user_id=user_id, agent="athena", as_of=pd.Timestamp.now(tz="Asia/Kolkata"), horizon=args.horizon)
+        variables, _ = readers._user_registry(ctx, c)
+        variable = next((v for v in variables if v.id == args.id), None)
+        if variable is None:
+            raise SystemExit(f"nothing changed: no variable {args.id!r} for the {args.horizon} horizon")
+        value = type(variable.default)(args.value) if isinstance(variable.default, (int, float)) else args.value
+        if variable.low is not None and not variable.low <= value <= variable.high:     # a person is bound by the range
+            raise SystemExit(f"nothing changed: {value} is outside the allowed range {variable.low} to {variable.high}")
+        try:
+            table, vid = approval.change_value(c, user_id, args.horizon, variable.owner, variable.id, value,
+                                               f"{args.id} {variable.current} to {value}: {args.reason}", author=args.user)
+        except (ValueError, KeyError) as problem:
+            raise SystemExit(f"nothing changed: {problem}")
+    print(f"{args.id}: {variable.current} -> {value}   (new version {vid} in {table}, tier {variable.tier})")
+
+
+def cmd_memory_add_backtest(args) -> None:
+    from mintvyuha.data import memory
+    from mintvyuha.engine.compare import describe
+    with connect() as conn:
+        user_id = store.user_id_for(conn, args.user)
+    for name in args.files:
+        with open(name, encoding="utf-8") as f:
+            result = json.load(f)
+        if not result.get("ok"):
+            print(f"{name}: skipped, the backtest did not finish: {result.get('error')}")
+            continue
+        data = result["data"]
+        owner = data["change"]["variable_id"].partition(".")[0]
+        with user_session(user_id) as c:
+            record = memory.add_record(
+                c, user_id, type="research_finding", variable_id=data["change"]["variable_id"], text=describe(data),
+                source="backtest", strategy="all" if owner in ("swing", "intraday") else owner,
+                evidence_count=data["comparison"]["overall"]["baseline"]["trades"])
+        print(f"{record}: {describe(data)}\n")
+
+
 def cmd_proposal_decide(args) -> None:
     from mintvyuha.agents import approval
     action = "approve" if args.approve else "reject" if args.reject else "edit"
@@ -297,6 +345,19 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("proposals", help="list a user's proposals")
     p.add_argument("--user", required=True)
     p.set_defaults(func=cmd_proposals)
+
+    p = sub.add_parser("setting-set", help="change one of a user's own values by hand")
+    p.add_argument("--user", required=True)
+    p.add_argument("--id", required=True, help="the variable, e.g. swing.atr_multiplier")
+    p.add_argument("--value", required=True)
+    p.add_argument("--reason", required=True)
+    p.add_argument("--horizon", default="swing")
+    p.set_defaults(func=cmd_setting_set)
+
+    p = sub.add_parser("memory-add-backtest", help="save backtest results into a user's research memory")
+    p.add_argument("--user", required=True)
+    p.add_argument("files", nargs="+")
+    p.set_defaults(func=cmd_memory_add_backtest)
 
     p = sub.add_parser("proposal-decide", help="approve, edit or reject a waiting proposal")
     p.add_argument("--user", required=True)

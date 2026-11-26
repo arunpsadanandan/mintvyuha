@@ -1,7 +1,7 @@
 """Comparing a tested change with its baseline, and the pass rule (FSD AGT-074). Pure code."""
 from datetime import date
 
-from mintvyuha.engine.compare import compare, passes
+from mintvyuha.engine.compare import compare, describe, passes
 from mintvyuha.engine.regime import MIN_SESSIONS, label_sessions
 
 WINDOW = date(2026, 10, 1)
@@ -53,3 +53,14 @@ def test_sessions_are_labelled_only_once_there_is_enough_history():
              "level": 100.0} for i in range(40)]
     labels = label_sessions(days)
     assert len(labels) == 40 - (MIN_SESSIONS - 1) and days[0]["day"] not in labels and set(labels.values()) == {"sideways"}
+
+
+def test_a_tested_change_is_described_with_its_numbers_and_the_verdict():
+    result = {"change": {"variable_id": "swing.target_r", "new_value": 2.5}, "period": {"from": "2026-09-01", "to": "2026-10-30"},
+              "comparison": held([-1] * 6, [-1, -1, -1, -1, 1, 1])}
+    text = describe(result)
+    assert text.startswith("Measured by backtest, 2026-09-01 to 2026-10-30: changing swing.target_r to 2.5.")
+    assert "held-out (before the review window): -1.00R over 6 trades before, -0.33R over 6 after (+0.67R)" in text
+    assert text.endswith("It passed the test rule.")
+    refused = describe({**result, "comparison": held([-1] * 3, [2] * 3)})
+    assert "It was refused: too few held-out trades" in refused

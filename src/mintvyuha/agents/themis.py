@@ -119,8 +119,11 @@ def test_change(run: AgentRun, picked: dict) -> dict:
     The backtest takes minutes and calls no model, so it runs off the run's clock."""
     with run.off_the_clock():
         result = run.need("themis", "backtest_change", {"variable_id": picked["variable_id"], "new_value": picked["new_value"]})
+    owner = picked.get("owner", "framework")
+    saved = run.tool("themis", "research_finding_write", {"result": result, "strategy": "all" if owner == "framework" else owner})
     passed, reasons = passes(result["comparison"])
-    outcome = {**result, "passed": passed, "reasons": reasons}
+    outcome = {**result, "passed": passed, "reasons": reasons,
+               "memory_record": saved["data"]["record_id"] if saved["ok"] else None}
     run.log("themis", "rule", "backtest pass rule", {"change": result["change"]}, {"passed": passed, "reasons": reasons})
     if not passed:
         raise HoldWithBacktest(f"Themis: the backtest refused {picked['variable_id']} to {picked['new_value']:g}: "

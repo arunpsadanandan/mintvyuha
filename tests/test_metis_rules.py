@@ -31,7 +31,7 @@ def test_retrieval_follows_the_fixed_order_and_asks_once_per_variable():
     plan = retrieval_plan({"strategy_key": "any_strategy", "summary": "stops hit"}, "high_volatility",
                           [{"id": "a.x", "label": "X"}, {"id": "a.y", "label": "Y"}])
     assert [p["step"][:1] for p in plan] == ["1", "2", "3", "4", "4"]
-    assert [p["record_type"] for p in plan[:3]] == ["incident", "market_event", "research_finding"]
+    assert [p.get("record_type") for p in plan] == ["incident", "market_event", "research_finding", None, None]
     assert plan[2]["regime"] == "high_volatility" and plan[3]["variable_id"] == "a.x" and "regime" not in plan[3]
 
 
