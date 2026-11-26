@@ -120,7 +120,7 @@ a.nv:hover{color:var(--text)}
 button.link{background:none;border:0;color:var(--faint);font:11.5px Inter,system-ui,sans-serif;cursor:pointer;padding:0}
 button.link:hover{color:var(--text)}
 button.btn,a.btn{cursor:pointer;font-family:Inter,system-ui,sans-serif}
-body.signin{display:grid;place-items:center;min-height:100vh}
+body.signin{display:grid;grid-template-columns:1fr;place-items:center;min-height:100vh}
 .login{width:340px}
 .login label{display:block;font-size:12px;color:var(--muted);margin-bottom:12px}
 .login .field{display:block;width:100%;margin-top:5px;padding:9px 10px;font-size:13.5px}
