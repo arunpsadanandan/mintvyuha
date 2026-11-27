@@ -464,9 +464,9 @@ def test_the_ai_deck_shows_a_review_and_the_owner_decides_from_the_page(world, s
     client = signed_in_client(NAMES[0], "trader")
     page = client.get("/aideck")
     assert page.status_code == 200
-    for words in ("Flow of review", "Tree of Thought", "regime shift", "swing.target_r → 2.5", "Themis: every option against Hold",
-                  "Backtest of the picked change", f"Decision · proposal {pid}", "Approve with this value", "Timeline",
-                  "tree level 1: diagnoses", "OUT-001"):
+    for words in ("Agent talk · run", "Tree-of-Thought · Metis", "Regime shift", "target_r → 2.5", "Parameters &amp; thresholds",
+                  "Backtest of the picked change", "Decision · swing.target_r", "Approve with edit", "Timeline", "Replay run",
+                  "tree level 1: diagnoses", "OUT-001", 'id="n_themis"', "Metis ⇄ Themis"):
         assert words in page.text, words
     assert '<span class="tag a b" style="margin-left:auto">1</span>' in page.text           # the waiting badge
 
@@ -475,10 +475,10 @@ def test_the_ai_deck_shows_a_review_and_the_owner_decides_from_the_page(world, s
     assert rows(world.owner, "SELECT status, decided_by, comment FROM usr.proposals WHERE proposal_id = %s", pid) == \
         [("approved", NAMES[0], "Go.")]
     after = client.get("/aideck").text
-    assert "Decided by t_agents_owner" in after and "Approve with this value" not in after
+    assert "Approved by <b>t_agents_owner</b>" in after and "Approve with edit" not in after
 
     other = signed_in_client(NAMES[1], "trader")                       # another user's AI Deck shows none of it
-    assert "No agent review has run for this user yet" in other.get("/aideck").text
+    assert "No agent review to show" in other.get("/aideck").text
 
 
 def test_a_reviewer_cannot_decide_and_a_held_review_explains_itself(world, small):
@@ -493,5 +493,5 @@ def test_a_reviewer_cannot_decide_and_a_held_review_explains_itself(world, small
     script(REGIME, finding(world.trade_ids, pattern="unclear"))
     held = run_agents(world.owner, "swing", SESSION, world.run)
     page = signed_in_client(NAMES[0], "trader").get(f"/aideck?id={held['agent_run_id']}").text
-    assert "Why it ended in Hold:" in page and "could not explain" in page and "not reached" in page
+    assert "<b>Hold.</b>" in page and "could not explain" in page and "not reached" in page
     assert "This review ended before Metis built a tree." in page

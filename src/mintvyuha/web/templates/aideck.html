@@ -1,175 +1,242 @@
 {% extends "base.html" %}
 {% block title %}AI Deck{% endblock %}
 {% block heading %}AI Deck{% endblock %}
-{% block sub %}{% if run %}agent reviews · review {{ run.agent_run_id }} · session {{ run.session }}{% else %}no reviews yet{% endif %}{% endblock %}
+{% block sub %}agent talks, tactics and decisions{% endblock %}
 {% block pills %}{% if run and run.source_run_id %}<span class="pill"><span class="dot amber"></span>REPLAY · run {{ run.source_run_id }}</span>{% endif %}{% endblock %}
-{% block body %}
-{% set agent_name = {'gate': 'Gate', 'argus': 'Argus', 'clio': 'Clio', 'metis': 'Metis', 'themis': 'Themis', 'athena': 'Athena',
-                     'pick': 'Margin rule', 'backtest': 'Backtest', 'send': 'Athena'} %}
-{% set role_of = {'gate': 'change-control checks', 'argus': 'market regime', 'clio': 'trade review', 'metis': 'diagnosis and changes',
-                  'themis': 'independent scoring', 'pick': 'pick by score', 'backtest': 'test of the pick', 'send': 'proposal to you'} %}
-{% if note %}<div class="alert note">{{ note }}</div>{% endif %}
-{% if not run %}
- <div class="card"><div class="cb" style="color:var(--muted)">No agent review has run for this user yet. Reviews are started from the command line: <span class="m">agents-run --user … --run …</span></div></div>
-{% else %}
-
- <div class="r6">
-  <div class="tile"><div class="l">Proposals, 30 days</div><div class="v">{{ figures.waiting }} <span class="unit">waiting</span></div><div class="d">{{ figures.approved }} approved · {{ figures.rejected }} rejected</div></div>
-  <div class="tile"><div class="l">LLM calls</div><div class="v">{{ figures.llm_calls }}<span class="unit"> / {{ limits.max_llm_calls }}</span></div><div class="d">limit per review</div></div>
-  <div class="tile"><div class="l">Model time</div><div class="v">{{ '%.0f' | format(figures.model_seconds) }}s<span class="unit"> / {{ limits.max_seconds }}s</span></div><div class="d">whole review {{ '%.0f' | format(figures.seconds) }}s</div></div>
-  <div class="tile"><div class="l">Records retrieved</div><div class="v">{{ figures.records }}</div><div class="d">from research memory</div></div>
-  <div class="tile"><div class="l">Steps recorded</div><div class="v">{{ figures.steps }}</div><div class="d">checks, tools, model, rules</div></div>
-  <div class="tile"><div class="l">Cost</div><div class="v">${{ '%.4f' | format(figures.cost) }}</div><div class="d">this review</div></div>
- </div>
-
- <div class="card">
-  <div class="ch"><h3>Reviews</h3><span class="meta">every review is listed, including those that ended in Hold · select a row</span></div>
-  <div class="tw deck"><table><thead><tr><th>Review</th><th>Session</th><th>Run</th><th>Horizon</th><th>Regime</th><th>Result</th><th>Proposal</th><th>Tier</th><th style="text-align:right">Themis</th><th style="text-align:right">Margin</th><th>Status</th><th>Decided by</th><th style="text-align:right">Calls</th><th style="text-align:right">Cost</th></tr></thead><tbody>
-  {% for r in reviews %}<tr class="{{ 'pick' if r.agent_run_id == run.agent_run_id }}" onclick="location='/aideck?id={{ r.agent_run_id }}'">
-   <td class="m"><a href="/aideck?id={{ r.agent_run_id }}">{{ r.agent_run_id }}</a></td><td class="m">{{ r.session }}</td><td class="m">{{ r.source_run_id or 'live' }}</td>
-   <td><span class="tag {{ 'b' if r.horizon == 'swing' else 'a' }}">{{ r.horizon | capitalize }}</span></td>
-   <td>{{ (r.regime or '—') | replace('_', ' ') }}</td>
-   <td><span class="st {{ {'proposal': 'f', 'hold': 'c', 'finding': 'o'}.get(r.result, 'p') }}">{{ r.result or r.status }}</span></td>
-   <td>{% if r.variable_id %}<span class="m">{{ r.variable_id }} → {{ '%g' | format(r.new_value) }}</span>{% else %}<span class="why" title="{{ r.reason or '' }}">{{ (r.reason or '') | truncate(70) }}</span>{% endif %}</td>
-   <td>{{ r.tier or '—' }}</td><td class="n">{{ '%.3f' | format(r.themis_score) if r.themis_score is not none else '—' }}</td>
-   <td class="n">{{ '%+.3f' | format(r.margin) if r.margin is not none else '—' }}</td>
-   <td>{% if r.proposal_status %}<span class="st {{ {'waiting': 'p', 'approved': 'f', 'approved_with_edit': 'f', 'rejected': 'r'}.get(r.proposal_status, 'c') }}">{{ r.proposal_status | replace('_', ' ') }}</span>{% else %}—{% endif %}</td>
-   <td>{{ r.decided_by or '—' }}</td><td class="n">{{ r.llm_calls }}</td><td class="n">${{ '%.4f' | format(r.cost_usd) }}</td></tr>
-  {% endfor %}</tbody></table></div>
- </div>
-
- <div class="card" style="margin-top:12px">
-  <div class="ch"><h3>Flow of review {{ run.agent_run_id }}</h3>
-   <span class="meta">{% if run.result == 'hold' %}ended in Hold{% elif run.result == 'proposal' %}sent a proposal{% else %}{{ run.result or run.status }}{% endif %}{% if run.regime %} · regime {{ run.regime | replace('_', ' ') }}{% endif %}</span></div>
-  <div class="cb">
-   <div class="flow">{% for f in flow %}
-    <div class="fn {{ f.state }} {{ 'code' if f.name in ('gate', 'pick', 'backtest') else 'agent' }}">
-     <div class="ft">{{ agent_name[f.name] }}</div><div class="fr">{{ role_of[f.name] }}</div>
-     <div class="fm">{% if f.state == 'todo' %}not reached{% else %}{{ f.steps }} steps{% if f.llm %} · {{ f.llm }} model{% endif %} · {{ '%.1f' | format(f.ms / 1000) }}s{% endif %}</div>
-    </div>{% if not loop.last %}<div class="fa {{ 'on' if flow[loop.index].state != 'todo' }}">→</div>{% endif %}{% endfor %}
-    <div class="fa on">→</div>
-    <div class="fn end {{ 'held' if run.result == 'hold' else 'sent' }}"><div class="ft">{{ 'Hold' if run.result == 'hold' else 'Your decision' }}</div><div class="fr">{{ 'no change' if run.result == 'hold' else 'approve, edit or reject' }}</div></div>
-   </div>
-   {% if run.reason %}<div class="reason"><b>Why it ended in Hold:</b> {{ run.reason }}</div>{% endif %}
-   <div class="legend"><span class="lg agent"></span>agent (uses the model) <span class="lg code"></span>code step or rule <span class="lg stop"></span>stopped here <span class="lg todo"></span>not reached</div>
-  </div>
- </div>
-
- <div class="grid g-1-1" style="margin-top:12px">
-  <div class="card">
-   <div class="ch"><h3>Tree of Thought</h3><span class="meta">finding → diagnoses → changes · Hold is always a leaf</span></div>
-   <div class="cb">
-    {% set finding = run.state.get('finding') %}
-    {% if finding %}<div class="tn root"><span>Clio's finding: <b>{{ finding.pattern }}</b> · {{ run.state.flagged.time_window | replace('_', ' ') }} slice, {{ run.state.flagged.trades }} trades, {{ '%+.2f' | format(run.state.flagged.expectancy_r) }}R</span></div>
-     <div class="say">{{ finding.summary }}</div>{% endif %}
-    {% for d in tree %}
-     <div class="tn {{ 'k' if d.status == 'kept' else 'x' }}"><span>{{ d.key | replace('_', ' ') }}</span><b>{{ '%.2f' | format(d.score) if d.score is not none else '' }}</b></div>
-     {% if d.status != 'kept' %}<div class="why2">pruned: {{ d.reason }}</div>{% endif %}
-     <div class="kids">{% for n in d.children %}
-      {% set chosen = proposal and n.variable_id == proposal.variable_id and n.new_value == proposal.new_value %}
-      <div class="tn {{ 's' if chosen else 'k' if n.status == 'kept' else 'x' }}" title="{{ n.claim or '' }}">
-       <span>{% if n.kind == 'hold' %}Hold: make no change{% else %}{{ n.variable_id }} → {{ '%g' | format(n.new_value) }}{% endif %}</span>
-       <b>{% if n.score is not none %}M {{ '%.2f' | format(n.score) }}{% endif %}{% if n.themis_score is not none %} · T {{ '%.2f' | format(n.themis_score) }}{% endif %}</b></div>
-      {% if n.status != 'kept' %}<div class="why2">pruned: {{ n.reason }}</div>{% endif %}
-     {% endfor %}</div>
-    {% else %}<div style="color:var(--muted)">This review ended before Metis built a tree.</div>{% endfor %}
-    {% if tree %}<div class="legend">M = Metis's own score · T = Themis's independent score · dashed = pruned{% if proposal %} · solid green = sent to you{% endif %}</div>{% endif %}
-   </div>
-  </div>
-
-  <div class="card">
-   <div class="ch"><h3>Themis: every option against Hold</h3><span class="meta">weights 0.35 · 0.25 · 0.20 · 0.20</span></div>
-   <div class="cb">
-    {% set judged = run.state.get('judged') or [] %}
-    {% for o in judged %}
-     <div class="opt"><div class="oh"><span class="m">{% if o.kind == 'hold' %}Hold{% else %}{{ o.variable_id }} → {{ '%g' | format(o.new_value) }}{% endif %}</span>
-       <span class="tag {{ 'r' if o.status == 'pruned' else 'g' if o.kind != 'hold' else '' }}">{{ '%.3f' | format(o.themis_score) }}</span></div>
-      {% if o.parts %}<div class="bars">
-       {% for label, key, good in [('evidence support', 'evidence_support', true), ('regime fit', 'regime_fit', true), ('contradiction', 'contradiction', false), ('risk', 'risk', false)] %}
-        <div class="bl">{{ label }}</div><div class="bt"><div class="bf {{ 'good' if good else 'bad' }}" style="width:{{ (o.parts[key] * 100) | round | int }}%"></div></div><div class="bv">{{ '%.2f' | format(o.parts[key]) }}</div>
-       {% endfor %}</div>{% if o.parts.note %}<div class="say">{{ o.parts.note }}</div>{% endif %}{% endif %}
-      {% if o.reason %}<div class="why2">{{ o.reason }}</div>{% endif %}</div>
-    {% else %}<div style="color:var(--muted)">This review ended before Themis scored anything.</div>{% endfor %}
-   </div>
-  </div>
- </div>
-
- {% set bt = run.state.get('backtest') %}
- {% if bt %}
- <div class="card" style="margin-top:12px">
-  <div class="ch"><h3>Backtest of the picked change</h3><span class="meta">{{ bt.change.variable_id }} → {{ '%g' | format(bt.change.new_value) }} · {{ bt.period.from }} to {{ bt.period.to }} · {{ 'passed' if bt.passed else 'refused' }}</span></div>
-  <div class="tw"><table><thead><tr><th>Trades entered in</th><th style="text-align:right">Trades before</th><th style="text-align:right">Result before</th><th style="text-align:right">Trades after</th><th style="text-align:right">Result after</th><th style="text-align:right">Change</th></tr></thead><tbody>
-   {% for s in [bt.comparison.overall, bt.comparison.held_out, bt.comparison.in_sample] + bt.comparison.regimes %}<tr>
-    <td>{{ s.segment | replace('_', ' ') }}</td><td class="n">{{ s.baseline.trades }}</td><td class="n">{{ '%+.3f' | format(s.baseline.expectancy_r) if s.baseline.expectancy_r is not none else '—' }}R</td>
-    <td class="n">{{ s.variant.trades }}</td><td class="n">{{ '%+.3f' | format(s.variant.expectancy_r) if s.variant.expectancy_r is not none else '—' }}R</td>
-    <td class="n {{ 'pos' if s.change_r is not none and s.change_r > 0 else 'neg' if s.change_r is not none and s.change_r < 0 }}">{{ '%+.3f' | format(s.change_r) if s.change_r is not none else '—' }}R</td></tr>{% endfor %}
-  </tbody></table></div>
-  {% if bt.reasons %}<div class="foot">Refused: {{ bt.reasons | join('; ') }}</div>{% endif %}
- </div>
- {% endif %}
-
- {% if proposal %}
- <div class="card" style="margin-top:12px">
-  <div class="ch"><h3>Decision · proposal {{ proposal.proposal_id }}</h3>
-   <span class="meta"><span class="st {{ {'waiting': 'p', 'approved': 'f', 'approved_with_edit': 'f', 'rejected': 'r'}.get(proposal.status, 'c') }}">{{ proposal.status | replace('_', ' ') }}</span></span></div>
-  <div class="cb">
-   <div class="pgrid">
-    <div><div class="pl">Variable</div><div class="pv m">{{ proposal.variable_id }}</div></div>
-    <div><div class="pl">Now → proposed</div><div class="pv m">{{ '%g' | format(proposal.current_value) }} → {{ '%g' | format(proposal.new_value) }}</div></div>
-    <div><div class="pl">Allowed range</div><div class="pv m">{{ '%g' | format(proposal.low) }} to {{ '%g' | format(proposal.high) }}</div></div>
-    <div><div class="pl">Largest agent step</div><div class="pv m">{{ '%g' | format(proposal.max_step) }}</div></div>
-    <div><div class="pl">Tier</div><div class="pv m">{{ proposal.tier }}</div></div>
-    <div><div class="pl">Themis · Hold · margin</div><div class="pv m">{{ '%.3f' | format(proposal.themis_score) }} · {{ '%.3f' | format(proposal.hold_score) }} · {{ '%+.3f' | format(proposal.margin) }}</div></div>
-   </div>
-   <div class="desc">{{ proposal.decision_text }}</div>
-   <div class="ev">{% for r in proposal.evidence.records %}<span class="tag b" title="{{ r.text }}">{{ r.id }} · {{ r.type | replace('_', ' ') }} · {{ r.regime | replace('_', ' ') }}</span>{% endfor %}</div>
-   {% if proposal.status == 'waiting' and can_trade %}
-    <form method="post" action="/aideck/decide" class="decide">
-     <input type="hidden" name="proposal_id" value="{{ proposal.proposal_id }}"><input type="hidden" name="agent_run_id" value="{{ run.agent_run_id }}">
-     <textarea name="comment" placeholder="Your comment (stored with the decision and in your research memory)"></textarea>
-     <div class="acts">
-      <button class="btn pri" name="action" value="approve" type="submit">Approve</button>
-      <span class="edit"><input class="inp" name="value" type="number" step="any" min="{{ proposal.low }}" max="{{ proposal.high }}" placeholder="{{ '%g' | format(proposal.new_value) }}">
-       <button class="btn" name="action" value="edit" type="submit">Approve with this value</button></span>
-      <button class="btn dang" name="action" value="reject" type="submit">Reject</button>
-     </div>
-     <div class="legend">Approval creates a new version of your values. It applies to plans made afterwards; open trades are not changed.</div>
-    </form>
-   {% elif proposal.status == 'waiting' %}
-    <div class="legend">Waiting for the owner's decision. You have read-only access.</div>
-   {% else %}
-    <div class="legend">Decided by {{ proposal.decided_by }} on {{ proposal.decided_at | ist('%d %b %Y %H:%M') }}{% if proposal.applied_value is not none %} · applied {{ '%g' | format(proposal.applied_value) }}{% endif %}{% if proposal.memory_record %} · stored in research memory as {{ proposal.memory_record }}{% endif %}{% if proposal.comment %} · “{{ proposal.comment }}”{% endif %}</div>
-   {% endif %}
-  </div>
- </div>
- {% endif %}
-
- <div class="card" style="margin-top:12px">
-  <div class="ch"><h3>Timeline</h3><span class="meta">{{ steps | length }} steps in order · open a step to see what went in and what came out</span></div>
-  <div class="cb"><div class="tl">
-   {% for s in steps %}
-   <div class="step"><div class="ic a-{{ s.agent }}">{{ s.agent[0] | upper }}</div>
-    <details><summary><div class="who">{{ agent_name.get(s.agent, s.agent) }}<span class="role">{{ {'gate': 'check', 'rule': 'rule', 'tool': 'tool call', 'llm': 'model', 'decision': 'decision'}[s.kind] }}</span>
-      <span class="sn">{{ s.name }}</span>
-      {% if s.kind == 'tool' and s.output and s.output.ok is sameas false %}<span class="tag r">{{ s.output.error.code }}</span>{% endif %}
-      {% if s.kind == 'llm' and s.output and s.output.error %}<span class="tag a">not accepted</span>{% endif %}
-      <span class="t">{{ s.seq }} · {{ '%.1f' | format(s.ms / 1000) }}s</span></div></summary>
-     <div class="body">
-      {% if s.kind == 'llm' %}
-       {% if s.output.text %}<div class="react"><b class="k-t">Model's answer</b></div><pre>{{ s.output.text }}</pre>{% endif %}
-       {% if s.output.error %}<div class="react"><b class="k-o">Problem</b> {{ s.output.error }}</div>{% endif %}
-       {% if s.output.tokens %}<div class="tool">{{ s.output.tokens[0] }} tokens in · {{ s.output.tokens[1] }} out · ${{ '%.5f' | format(s.output.cost_usd or 0) }} · {{ s.output.provider }}</div>{% endif %}
-       <details class="inner"><summary>what the model was sent</summary><pre>{% for m in s.input.messages %}[{{ m.role }}]
+{% macro kv(rows) %}{% if rows %}<div class="kv">{% for label, value, cls in rows %}<div>{{ label }}</div><div class="{{ cls or '' }}"{% if cls == 'up' %} style="color:#5fbf86"{% endif %}>{{ value }}</div>{% endfor %}</div>{% else %}<div class="none">not reached</div>{% endif %}{% endmacro %}
+{% macro raw(agent_names, label) %}
+ {% set mine = steps | selectattr('agent', 'in', agent_names) | list %}
+ {% if mine %}<details class="raw"><summary>▸ all {{ mine | length }} recorded steps of {{ label }}: messages, tool calls and results</summary>
+  {% for s in mine %}<details class="one"><summary>{{ s.seq }} · {{ {'gate': 'check', 'rule': 'rule', 'tool': 'tool', 'llm': 'model', 'decision': 'decision'}[s.kind] }} · {{ s.name }} · {{ '%.1f' | format(s.ms / 1000) }}s{% if s.kind == 'tool' and s.output and s.output.ok is sameas false %} · {{ s.output.error.code }}{% endif %}</summary>
+   {% if s.kind == 'llm' %}{% if s.output.text %}<pre>{{ s.output.text }}</pre>{% endif %}{% if s.output.error %}<pre>problem: {{ s.output.error }}</pre>{% endif %}
+    {% if s.output.tokens %}<div class="tool">{{ s.output.tokens[0] }} tokens in · {{ s.output.tokens[1] }} out · ${{ '%.5f' | format(s.output.cost_usd or 0) }} · {{ s.output.provider }}</div>{% endif %}
+    <details class="one"><summary>what the model was sent</summary><pre>{% for m in s.input.messages %}[{{ m.role }}]
 {{ m.content }}
 
 {% endfor %}</pre></details>
-      {% else %}
-       <div class="react"><b class="k-a">In</b></div><pre>{{ s.input | pretty }}</pre>
-       <div class="react"><b class="k-o">Out</b></div><pre>{{ s.output | pretty | truncate(6000) }}</pre>
-      {% endif %}
-     </div></details></div>
-   {% endfor %}
+   {% else %}<pre>in:  {{ s.input | pretty }}
+out: {{ s.output | pretty | truncate(5000) }}</pre>{% endif %}</details>{% endfor %}</details>{% endif %}
+{% endmacro %}
+{% block body %}
+{% if note %}<div class="alert note">{{ note }}</div>{% endif %}
+{% if not run %}
+ <div class="card"><div class="cb" style="color:var(--muted)">No agent review to show{% if status or horizon %} for this filter. <a href="/aideck" style="color:var(--accent)">Clear the filter</a>{% else %} for this user yet. Reviews are started from the command line: <span class="m">agents-run --user … --run …</span>{% endif %}</div></div>
+{% else %}
+ <div class="r6">
+  <div class="tile"><div class="l">Proposals · 30 d</div><div class="kpi3"><div class="amb">{{ figures.waiting }}<small>waiting</small></div><div class="pos">{{ figures.approved }}<small>approved</small></div><div class="down">{{ figures.rejected }}<small>rejected</small></div></div></div>
+  <div class="tile"><div class="l">LLM calls</div><div class="v">{{ figures.llm_calls }} <span class="unit">/ {{ limits.max_llm_calls }}</span></div><div class="d">budget {{ (100 * figures.llm_calls / limits.max_llm_calls) | round | int }}% used</div></div>
+  <div class="tile"><div class="l">Run time</div><div class="v">{{ '%.0f' | format(figures.model_seconds) }}<span class="unit">s</span></div><div class="d">model time · cap {{ limits.max_seconds }} s · whole review {{ '%.0f' | format(figures.seconds) }} s</div></div>
+  <div class="tile"><div class="l">Records retrieved</div><div class="v">{{ figures.records }}</div><div class="d">{% if figures.dropped %}{{ figures.dropped }} invented citation{{ 's' if figures.dropped != 1 }} dropped{% else %}all citations valid{% endif %}</div></div>
+  <div class="tile"><div class="l">Metis ⇄ Themis</div><div class="v">{{ figures.rounds }} <span class="unit">round{{ 's' if figures.rounds != 1 }}</span></div><div class="d">{{ figures.refused }} proposal{{ 's' if figures.refused != 1 }} refused</div></div>
+  <div class="tile"><div class="l">Cost</div><div class="v">${{ '%.4f' | format(figures.cost) }}</div><div class="d">{{ model.split('/')[-1] }}</div></div>
+ </div>
+
+ <div class="card" style="margin-bottom:12px">
+  <div class="ch"><h3>Proposals</h3><span class="tag">{{ reviews | length }} reviews</span>
+   <span class="meta">select a row to load its agent talk, parameters and decision</span>
+   <form class="filters" method="get">
+    <select name="status" onchange="this.form.submit()"><option value="">Status · All</option>{% for v, l in [('waiting', 'pending'), ('approved', 'approved'), ('approved_with_edit', 'approved with edit'), ('rejected', 'rejected'), ('hold', 'hold')] %}<option value="{{ v }}" {{ 'selected' if status == v }}>Status · {{ l }}</option>{% endfor %}</select>
+    <select name="horizon" onchange="this.form.submit()"><option value="">Horizon · All</option>{% for v in ['swing', 'intraday'] %}<option value="{{ v }}" {{ 'selected' if horizon == v }}>Horizon · {{ v | capitalize }}</option>{% endfor %}</select>
+   </form></div>
+  {% set q = ('&status=' ~ status if status else '') ~ ('&horizon=' ~ horizon if horizon else '') %}
+  <div class="tw deck"><table><thead><tr><th>Date</th><th>Run</th><th>Horizon</th><th>Proposal</th><th>Tier</th><th style="text-align:right">Themis</th><th style="text-align:right">vs Hold</th><th>Status</th><th>By</th></tr></thead><tbody>
+  {% for r in reviews %}<tr class="{{ 'pick' if r.agent_run_id == run.agent_run_id }}" onclick="location='/aideck?id={{ r.agent_run_id }}{{ q }}'">
+   <td class="m">{{ r.started_at | ist('%d %b %H:%M') }}</td><td class="m"><a href="/aideck?id={{ r.agent_run_id }}{{ q }}">{{ r.agent_run_id }}</a></td><td>{{ r.horizon | capitalize }}</td>
+   <td class="m {{ 'dim' if not r.proposal_id }}">{% if r.variable_id %}{{ r.variable_id }} {{ '%g' | format(r.current_value) if r.current_value is not none else '' }} → {{ '%g' | format(r.new_value) }}{% else %}— {{ (r.reason or 'no change proposed') | truncate(64) }} —{% endif %}</td>
+   <td>{% if r.tier %}<span class="tag {{ 'b' if r.tier == 'T1' else 'a' }}">{{ r.tier }}</span>{% endif %}</td>
+   <td class="n">{{ '%.2f' | format(r.themis_score) if r.themis_score is not none else '—' }}</td>
+   <td class="n {{ 'up' if r.margin is not none and r.margin >= 0.1 else 'dim' }}">{{ '%+.2f' | format(r.margin) if r.margin is not none else '—' }}</td>
+   <td><span class="st {{ {'waiting': 'p', 'approved': 'a', 'approved_with_edit': 'a', 'rejected': 'r'}.get(r.proposal_status, 'h') }}">{{ r.shown }}</span></td>
+   <td>{{ r.decided_by or ('—' if r.proposal_status == 'waiting' else 'auto') }}</td></tr>
+  {% endfor %}</tbody></table></div>
+ </div>
+
+ <div class="card" style="margin-bottom:12px">
+  <div class="ch"><h3>Agent talk · run {{ run.agent_run_id }}</h3>
+   <span class="tag">{{ run.horizon }} · session {{ run.session }}{% if run.regime %} · {{ run.regime | replace('_', ' ') }}{% endif %}</span>
+   <span class="seg"><span id="sg_flow" class="on">⌗ Flow</span><span id="sg_tl">☰ Timeline</span></span>
+   <span class="meta lg"><span><i style="background:#0e1c33;border:1px solid #3b82f6"></i>agent (LLM)</span><span><i style="border:1px dashed #5c6773"></i>code / rule</span><span><i style="border:1px dashed #b7791f"></i>human</span></span></div>
+
+  <div class="cvwrap" id="cvw"><div class="canvas" id="cv"
+       data-proposals="{{ talk.themis.offered or 0 }}" data-refused="{{ talk.themis.refused or 0 }}"
+       data-score="{{ '%.2f' | format(talk.rule.score) if talk.rule.score is not none else '' }}"
+       data-margin="{{ '%+.2f' | format(talk.rule.margin) if talk.rule.margin is not none else '' }}"
+       data-yes="{{ 'yes' if talk.rule.yes else 'no' }}" data-sent="{{ 'yes' if proposal else 'no' }}">
+   <span class="btn play" id="replay">▶ Replay run</span>
+   <svg class="wires" id="wires"></svg>
+   <div class="node sys {{ talk.gate.state }}" id="n_gate" data-go="tl_gate" style="left:14px;top:50px"><div class="nh"><span class="ni" style="background:#8b98a5">⚙</span><span class="nt">Gate</span><span class="kind code">CODE</span><span class="nr">{{ talk.gate.at | ist('%H:%M:%S') if talk.gate.at else '—' }}</span></div>
+    {{ kv(talk.gate.kv) }}</div>
+   <div class="node agent {{ talk.argus.state }}" id="n_argus" data-go="tl_argus" style="left:332px;top:50px;--ac:#38bdf8;--hb:#1c6680"><div class="nh"><span class="ni" style="background:#38bdf8">A</span><span class="nt">Argus</span><span class="kind llm">AGENT</span><span class="nr">{{ talk.argus.at | ist('%H:%M:%S') if talk.argus.at else '—' }}</span></div>
+    {{ kv(talk.argus.kv) }}{% if talk.argus.tool %}<div class="tx" style="padding-top:0">{{ talk.argus.tool }}</div>{% endif %}</div>
+   <div class="node agent {{ talk.clio.state }}" id="n_clio" data-go="tl_clio" style="left:650px;top:50px;--ac:#a78bfa;--hb:#54458f"><div class="nh"><span class="ni" style="background:#a78bfa">C</span><span class="nt">Clio</span><span class="kind llm">AGENT · ReAct</span><span class="nr">{{ talk.clio.at | ist('%H:%M:%S') if talk.clio.at else '—' }}</span></div>
+    {% if talk.clio.lines %}<div class="tx">{% for k, label, text in talk.clio.lines[:7] %}<span class="k-{{ k }}">{{ label }}</span> {{ text | truncate(84) }}<br>{% endfor %}</div>
+    <div class="chips">{% for chip in talk.clio.chips %}<span class="tag">{{ chip }}</span>{% endfor %}</div>{% else %}<div class="none">{{ 'not reached' if talk.clio.state == 'off' else 'no finding' }}</div>{% endif %}</div>
+   <div class="node agent {{ talk.metis.state }}" id="n_metis" data-go="tl_metis" style="left:948px;top:50px;--ac:#22c55e;--hb:#2f7a52"><div class="nh"><span class="ni" style="background:#22c55e">M</span><span class="nt">Metis</span><span class="kind llm">AGENT · ToT</span><span class="nr">{{ talk.metis.at | ist('%H:%M:%S') if talk.metis.at else '—' }}</span></div>
+    {{ kv(talk.metis.kv) }}{% if talk.metis.cited %}<div class="chips">{% for id in talk.metis.cited[:8] %}<span class="tag">{{ id }}</span>{% endfor %}</div>{% endif %}</div>
+   <div class="node agent {{ talk.themis.state }}" id="n_themis" data-go="tl_themis" style="left:948px;top:360px;--ac:#f59e0b;--hb:#8f6414"><div class="nh"><span class="ni" style="background:#f59e0b">T</span><span class="nt">Themis</span><span class="kind llm">AGENT · critic</span><span class="nr">{{ talk.themis.at | ist('%H:%M:%S') if talk.themis.at else '—' }}</span></div>
+    {{ kv(talk.themis.kv) }}</div>
+   <div class="dia {{ talk.rule.state }}" id="n_dec" style="left:740px;top:402px"><span>RULE<br>Δ Hold<br>≥ 0.10?</span></div>
+   <div class="node agent {{ talk.athena.state }}" id="n_athena" data-go="tl_athena" style="left:332px;top:360px;--ac:#3b82f6;--hb:#2a569e"><div class="nh"><span class="ni" style="background:#3b82f6">A</span><span class="nt">Athena</span><span class="kind llm">RULES · supervisor</span><span class="nr">{{ talk.athena.at | ist('%H:%M:%S') if talk.athena.at else '—' }}</span></div>
+    {{ kv(talk.athena.kv) }}</div>
+   <div class="node hum {{ talk.human.state }}" id="n_human" data-go="decision" style="left:14px;top:360px"><div class="nh"><span class="ni" style="background:#f59e0b">✋</span><span class="nt">Approval</span><span class="kind human">HUMAN</span><span class="nr">your decision</span></div>
+    {{ kv(talk.human.kv) }}</div>
+  </div>{% if run.reason %}<div class="holdnote"><b>Hold.</b> {{ run.reason }}</div>{% endif %}</div>
+
+  <div class="tlwrap" id="tlv" style="display:none"><div class="tl">
+   <div class="step sysrow" id="tl_gate"><div class="ic" style="background:#8b98a5">⚙</div><div class="who">Gate <span class="kind code">CODE</span><span class="role">change-control checks</span><span class="t">{{ '%.1f' | format(talk.gate.seconds) }}s</span></div>
+    <div class="body">{% for label, value, cls in talk.gate.kv %}{{ label }} <b>{{ value }}</b>{{ ' · ' if not loop.last }}{% else %}not reached{% endfor %}{{ raw(['gate'], 'the gate') }}</div></div>
+   {% if talk.argus.state != 'off' %}<div class="step" id="tl_argus"><div class="ic" style="background:#38bdf8">A</div><div class="who">Argus <span class="kind llm">AGENT</span><span class="role">Market Analyst</span><span class="t">{{ '%.1f' | format(talk.argus.seconds) }}s</span></div>
+    <div class="body">{% for label, value, cls in talk.argus.kv %}{% if loop.first %}Regime <span class="tag">{{ value }}</span>{% else %} · {{ label }} {{ value }}{% endif %}{% endfor %}
+     {% if talk.argus.summary %}<div style="margin-top:6px">{{ talk.argus.summary }}</div>{% endif %}
+     {% if talk.argus.tool %}<div class="tool">{{ talk.argus.tool }}</div>{% endif %}{{ raw(['argus'], 'Argus') }}</div></div>{% endif %}
+   {% if talk.clio.state != 'off' %}<div class="step" id="tl_clio"><div class="ic" style="background:#a78bfa">C</div><div class="who">Clio <span class="kind llm">AGENT</span><span class="role">Trade Reviewer · ReAct</span><span class="t">{{ '%.1f' | format(talk.clio.seconds) }}s</span></div>
+    <div class="body react">{% for k, label, text in talk.clio.lines %}<span class="k-{{ k }}">{{ label }}</span> {{ text }}<br>{% else %}scorecards built; no model step was needed{% endfor %}
+     {% if talk.clio.chips %}<div class="tool">▸ flagged {% for chip in talk.clio.chips %}<span class="tag">{{ chip }}</span> {% endfor %}</div>{% endif %}{{ raw(['clio'], 'Clio') }}</div></div>{% endif %}
+   {% if talk.metis.state != 'off' %}<div class="step" id="tl_metis"><div class="ic" style="background:#22c55e">M</div><div class="who">Metis <span class="kind llm">AGENT</span><span class="role">Strategy Advisor · ToT</span><span class="t">{{ '%.1f' | format(talk.metis.seconds) }}s</span></div>
+    <div class="body">{% for label, value, cls in talk.metis.kv %}{{ label | lower }} <b>{{ value }}</b>{{ ' · ' if not loop.last }}{% endfor %}
+     {% if talk.metis.best %}<div style="margin-top:6px">best leaf <span class="tag b">{{ talk.metis.best.variable_id }} {{ '%g' | format(talk.metis.best.current) }} → {{ '%g' | format(talk.metis.best.new_value) }}</span> {{ talk.metis.best.claim }}</div>{% endif %}
+     {% if talk.metis.cited %}<div class="tool">▸ cites {% for id in talk.metis.cited %}<span class="tag">{{ id }}</span> {% endfor %}</div>{% endif %}{{ raw(['metis'], 'Metis') }}</div></div>{% endif %}
+   {% if talk.themis.state != 'off' %}<div class="step" id="tl_themis"><div class="ic" style="background:#f59e0b">T</div><div class="who">Themis <span class="kind llm">AGENT</span><span class="role">Risk Manager · critic</span><span class="t">{{ '%.1f' | format(talk.themis.seconds) }}s</span></div>
+    <div class="body">{% for o in run.state.get('judged') or [] %}<span class="tag {{ 'r' if o.status == 'pruned' else '' if o.kind == 'hold' else 'g' }}">{{ 'refused' if o.status == 'pruned' else 'Hold' if o.kind == 'hold' else 'kept' }}</span>
+      {% if o.kind == 'change' %}{{ o.variable_id }} → {{ '%g' | format(o.new_value) }}{% else %}make no change{% endif %} · score <b>{{ '%.3f' | format(o.themis_score) }}</b>{% if o.parts and o.parts.note %} · {{ o.parts.note }}{% endif %}{% if o.reason %} · {{ o.reason }}{% endif %}<br>{% endfor %}
+     {% set bt = run.state.get('backtest') %}{% if bt %}<div class="tool">▸ backtest {{ bt.change.variable_id }} → {{ '%g' | format(bt.change.new_value) }} · {{ 'passed' if bt.passed else 'refused: ' ~ (bt.reasons | join('; ')) }}</div>{% endif %}{{ raw(['themis'], 'Themis') }}</div></div>{% endif %}
+   {% if talk.rule.state != 'off' %}<div class="step" id="tl_athena" style="margin-bottom:0"><div class="ic" style="background:#3b82f6">A</div><div class="who">Athena <span class="kind llm">RULES</span><span class="role">Supervisor</span><span class="t">{{ '%.1f' | format(talk.athena.seconds) }}s</span></div>
+    <div class="body">Margin over Hold <b>{{ '%+.3f' | format(talk.rule.margin) if talk.rule.margin is not none else '—' }}</b> {{ '≥' if proposal else 'against the' }} 0.10 {{ 'needed' if not proposal }} → <b>{{ 'sent for your decision' if proposal else 'Hold' }}</b>{% if proposal %} <span class="tag a">{{ 'pending' if proposal.status == 'waiting' else proposal.status | replace('_', ' ') }}</span>{% endif %}{{ raw(['athena'], 'Athena') }}</div></div>{% endif %}
+   {% if proposal %}<div class="step sysrow" style="margin-top:12px"><div class="ic" style="background:#b7791f">✋</div><div class="who">Approval <span class="kind human">HUMAN</span><span class="role">waits for the owner</span><span class="t">{{ proposal.status | replace('_', ' ') }}</span></div>
+    <div class="body">{% if proposal.status == 'waiting' %}Pending decision by admin / trader · on approve → a new version of your values · either way the decision is stored in research memory{% else %}{{ proposal.status | replace('_', ' ') | capitalize }} by {{ proposal.decided_by }}{% if proposal.comment %} · “{{ proposal.comment }}”{% endif %}{% endif %}</div></div>{% endif %}
+   {% if run.reason %}<div class="step sysrow" style="margin-top:12px"><div class="ic" style="background:#5c6773">■</div><div class="who">Hold <span class="kind rule">LOGGED</span></div><div class="body">{{ run.reason }}</div></div>{% endif %}
   </div></div>
  </div>
+
+ <div class="grid" style="grid-template-columns:1fr 1fr;margin-bottom:12px">
+  <div class="card"><div class="ch"><h3>Parameters &amp; thresholds</h3><span class="meta">values of {{ 'run ' ~ run.source_run_id if run.source_run_id else 'the live account' }} · {{ run.horizon }}</span></div>
+   {% if params | selectattr('new') | list or params %}<div class="ptw"><table class="pt"><tr><th>Variable</th><th>Now → new</th><th>Range · step</th><th></th></tr>
+    {% for r in params %}<tr class="{{ 'pick' if r.picked }}"><td class="m">{{ r.variable_id }}</td>
+     <td class="m">{{ '%g' | format(r.now) if r.now is not none else '?' }}{% if r.new is not none %} → <span class="{{ 'down' if r.check[0] == 'r' else 'acc' }}">{{ '%g' | format(r.new) }}</span>{% endif %}</td>
+     <td class="m" style="color:var(--muted)">{% if r.low is not none %}{{ '%g' | format(r.low) }}–{{ '%g' | format(r.high) }} · {{ '%g' | format(r.step) }}{% else %}—{% endif %}</td>
+     <td>{% if r.tier and r.tier != 'LOCK' %}<span class="tag {{ 'b' if r.tier == 'T1' else 'a' }}">{{ r.tier }}</span> {% endif %}<span class="tag {{ r.check[0] }}" title="{{ r.check[2] }}">{{ r.check[1] }}</span></td></tr>{% endfor %}</table></div>
+    <div class="gates">Code gates on every change: <span class="up">✓</span> registry · <span class="up">✓</span> range · <span class="up">✓</span> step ≤ cap · <span class="up">✓</span> tier · <span class="up">✓</span> citations · <span class="up">✓</span> apply and revert conditions</div>
+   {% else %}<div class="cb" style="color:var(--muted)">No values to show.</div>{% endif %}
+  </div>
+  <div class="card"><div class="ch"><h3>Tree-of-Thought · Metis</h3><span class="meta">depth 2 · beam {{ tree.diagnoses | selectattr('status', 'equalto', 'kept') | list | length or 2 }}</span></div>
+   {% if tree.diagnoses %}{% set flagged = run.state.get('flagged') %}
+   <div class="tot" id="tot"><svg class="wires" id="twires"></svg>
+    <div class="tn root" id="t_root" style="grid-row:1/span {{ tree.rows }};align-self:center;flex-direction:column;align-items:flex-start">FLAG<b>{% if flagged %}{{ flagged.time_window | replace('_', ' ') }}<br>{{ '%+.2f' | format(flagged.expectancy_r) }}R{% endif %}</b></div>
+    {% for d in tree.diagnoses %}
+     <div class="tn {{ 'k' if d.status == 'kept' else 'x' }}" id="t_{{ d.id }}" data-parent="t_root" data-state="{{ d.status }}" style="grid-column:2;grid-row:{{ d.row }}/span {{ d.span }};align-self:center" title="{{ d.claim or '' }}{{ ' · pruned: ' ~ d.reason if d.reason }}"><span>D{{ loop.index }} {{ d.key | replace('_', ' ') | capitalize }}</span><b>{{ '%.2f' | format(d.score) if d.score is not none else '' }}</b></div>
+     {% for n in d.leaves %}
+     <div class="tn {{ 's' if n.picked else 'x' if n.status != 'kept' else '' if n.kind == 'hold' else 'k' }}" id="t_{{ n.id }}" data-parent="t_{{ d.id }}" data-state="{{ 'picked' if n.picked else n.status if n.kind != 'hold' else 'hold' }}" style="grid-column:3;grid-row:{{ n.row }}" title="{{ n.claim or '' }}{{ ' · pruned: ' ~ n.reason if n.reason }}"><span>{% if n.kind == 'hold' %}HOLD{% else %}{{ n.variable_id.split('.')[-1] }} → {{ '%g' | format(n.new_value) }}{% endif %}</span><b>{% if n.themis_score is not none %}{{ '%.2f' | format(n.themis_score) }}{% elif n.status != 'kept' %}✗{% elif n.score is not none %}{{ '%.2f' | format(n.score) }}{% endif %}</b></div>
+     {% endfor %}
+    {% endfor %}
+   </div>
+   <div class="gates">Scores: a diagnosis shows Metis's own score; a change shows Themis's independent score where it gave one. Dashed = pruned (hover for the reason).</div>
+   {% else %}<div class="cb" style="color:var(--muted)">This review ended before Metis built a tree.</div>{% endif %}
+  </div>
+ </div>
+
+ <div class="card" id="decision"><div class="ch">
+   {% if proposal %}<h3>Decision · {{ proposal.variable_id }} {{ '%g' | format(proposal.current_value) }} → {{ '%g' | format(proposal.new_value) }}</h3>
+    <span class="st {{ {'waiting': 'p', 'approved': 'a', 'approved_with_edit': 'a', 'rejected': 'r'}.get(proposal.status, 'h') }}">{{ 'pending' if proposal.status == 'waiting' else proposal.status | replace('_', ' ') }}</span><span class="tag {{ 'b' if proposal.tier == 'T1' else 'a' }}">{{ proposal.tier }}</span>
+   {% else %}<h3>Decision · no change proposed</h3><span class="st h">hold</span>{% endif %}
+   <span class="meta">admin / trader can decide · reviewer_ro sees read-only</span></div>
+  <div class="cb dec">
+   {% if proposal %}
+   <div><div class="desc">{{ proposal.decision_text }}</div>
+    <div class="ev">{% for r in proposal.evidence.records %}<span class="tag" title="{{ r.text }}">{{ r.id }} · {{ r.type | replace('_', ' ') }} · {{ r.regime | replace('_', ' ') }}</span>{% endfor %}</div>
+    {% set p = proposal.evidence.parts %}<div class="ts"><span class="tsl">Themis score</span>
+     <span class="tsi">Evidence <i style="--w:{{ (p.evidence_support * 100) | round | int }}%"></i><b>{{ '%.2f' | format(p.evidence_support) }}</b></span><span class="tsi">Regime fit <i style="--w:{{ (p.regime_fit * 100) | round | int }}%"></i><b>{{ '%.2f' | format(p.regime_fit) }}</b></span>
+     <span class="tsi">Conflict <i style="--w:{{ (p.contradiction * 100) | round | int }}%"></i><b>{{ '%.2f' | format(p.contradiction) }}</b></span><span class="tsi">Risk &amp; size <i style="--w:{{ (p.risk * 100) | round | int }}%"></i><b>{{ '%.2f' | format(p.risk) }}</b></span>
+     <span class="tst">→ <b>{{ '%.2f' | format(proposal.themis_score) }}</b> <span style="color:var(--faint)">vs Hold {{ '%.2f' | format(proposal.hold_score) }}</span></span></div></div>
+   <div>
+    {% if proposal.status == 'waiting' and can_trade %}
+    <form method="post" action="/aideck/decide">
+     <input type="hidden" name="proposal_id" value="{{ proposal.proposal_id }}"><input type="hidden" name="agent_run_id" value="{{ run.agent_run_id }}">
+     <textarea name="comment" placeholder="Your comment. It is stored with the decision."></textarea>
+     <div class="acts"><button class="btn ok" name="action" value="approve" type="submit">✓ Approve</button>
+      <button class="btn" name="action" value="edit" type="submit">✎ Approve with edit</button>
+      <input class="inp" name="value" type="number" step="any" min="{{ proposal.low }}" max="{{ proposal.high }}" placeholder="{{ '%g' | format(proposal.new_value) }}" title="the value to apply, {{ '%g' | format(proposal.low) }} to {{ '%g' | format(proposal.high) }}">
+      <button class="btn no" name="action" value="reject" type="submit">✕ Reject</button></div>
+     <div class="fine">On approve → a new version of your values, used by plans made afterwards; open trades are not changed · the decision and comment are stored in research memory as a change outcome</div>
+    </form>
+    {% elif proposal.status == 'waiting' %}<div class="fine">Waiting for the owner's decision. You have read-only access.</div>
+    {% else %}<div class="desc">{{ proposal.status | replace('_', ' ') | capitalize }} by <b>{{ proposal.decided_by }}</b> on {{ proposal.decided_at | ist('%d %b %Y %H:%M') }} IST.</div>
+     <div class="fine">{% if proposal.applied_value is not none %}Applied value {{ '%g' | format(proposal.applied_value) }} · {% endif %}{% if proposal.memory_record %}stored in research memory as {{ proposal.memory_record }}{% endif %}{% if proposal.comment %}<br>Comment: “{{ proposal.comment }}”{% endif %}</div>{% endif %}
+   </div>
+   {% else %}
+   <div><div class="desc">{{ run.reason or 'This review ended without a change to propose.' }}</div>
+    {% set judged = run.state.get('judged') or [] %}{% set top = judged | selectattr('kind', 'equalto', 'change') | first %}{% set hold = judged | selectattr('kind', 'equalto', 'hold') | first %}
+    {% if top and top.parts %}<div class="ts" style="margin-top:10px"><span class="tsl">Closest change · {{ top.variable_id.split('.')[-1] }} → {{ '%g' | format(top.new_value) }}</span>
+     <span class="tsi">Evidence <i style="--w:{{ (top.parts.evidence_support * 100) | round | int }}%"></i><b>{{ '%.2f' | format(top.parts.evidence_support) }}</b></span><span class="tsi">Regime fit <i style="--w:{{ (top.parts.regime_fit * 100) | round | int }}%"></i><b>{{ '%.2f' | format(top.parts.regime_fit) }}</b></span>
+     <span class="tsi">Conflict <i style="--w:{{ (top.parts.contradiction * 100) | round | int }}%"></i><b>{{ '%.2f' | format(top.parts.contradiction) }}</b></span><span class="tsi">Risk &amp; size <i style="--w:{{ (top.parts.risk * 100) | round | int }}%"></i><b>{{ '%.2f' | format(top.parts.risk) }}</b></span>
+     <span class="tst">→ <b>{{ '%.2f' | format(top.themis_score) }}</b> <span style="color:var(--faint)">vs Hold {{ '%.2f' | format(hold.themis_score) if hold else '—' }}</span></span></div>{% endif %}</div>
+   <div><div class="fine" style="margin-top:0">Hold is the default result. Nothing was changed and there is nothing to approve. The review, its tree and every step stay on record.</div></div>
+   {% endif %}
+  </div>
+ </div>
+
+ {% set bt = run.state.get('backtest') %}{% if bt %}
+ <div class="card" style="margin-top:12px">
+  <div class="ch"><h3>Backtest of the picked change</h3><span class="tag {{ 'g' if bt.passed else 'r' }}">{{ 'passed' if bt.passed else 'refused' }}</span><span class="meta">{{ bt.change.variable_id }} → {{ '%g' | format(bt.change.new_value) }} · {{ bt.period.from }} to {{ bt.period.to }}</span></div>
+  <div class="tw"><table><thead><tr><th>Trades entered in</th><th style="text-align:right">Trades before</th><th style="text-align:right">Result before</th><th style="text-align:right">Trades after</th><th style="text-align:right">Result after</th><th style="text-align:right">Change</th></tr></thead><tbody>
+   {% for s in [bt.comparison.overall, bt.comparison.held_out, bt.comparison.in_sample] + bt.comparison.regimes %}<tr>
+    <td>{{ s.segment | replace('_', ' ') }}</td><td class="n">{{ s.baseline.trades }}</td><td class="n">{{ '%+.3f' | format(s.baseline.expectancy_r) ~ 'R' if s.baseline.expectancy_r is not none else '—' }}</td>
+    <td class="n">{{ s.variant.trades }}</td><td class="n">{{ '%+.3f' | format(s.variant.expectancy_r) ~ 'R' if s.variant.expectancy_r is not none else '—' }}</td>
+    <td class="n {{ 'pos' if s.change_r is not none and s.change_r > 0 else 'neg' if s.change_r is not none and s.change_r < 0 }}">{{ '%+.3f' | format(s.change_r) ~ 'R' if s.change_r is not none else '—' }}</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% if bt.reasons %}<div class="foot">Refused: {{ bt.reasons | join('; ') }}</div>{% endif %}
+ </div>{% endif %}
+
+<script>
+// ---- Flow / Timeline switch, remembered in this browser
+const cvw=document.getElementById('cvw'),tlv=document.getElementById('tlv'),sf=document.getElementById('sg_flow'),st=document.getElementById('sg_tl');
+function show(view){const tl=view==='timeline';cvw.style.display=tl?'none':'block';tlv.style.display=tl?'block':'none';sf.className=tl?'':'on';st.className=tl?'on':'';
+ try{localStorage.setItem('mv_talk_view',view)}catch(e){} if(!tl)draw()}
+sf.onclick=()=>show('flow');st.onclick=()=>show('timeline');
+// clicking a node opens that agent's full record in the timeline
+document.querySelectorAll('.node[data-go]').forEach(n=>n.onclick=()=>{const id=n.dataset.go;if(n.classList.contains('off'))return;
+ if(id==='decision'){document.getElementById('decision').scrollIntoView({behavior:'smooth'});return}
+ show('timeline');const e=document.getElementById(id);if(e){e.scrollIntoView({block:'start'});const d=e.querySelector('details.raw');if(d)d.open=true}});
+// ---- orthogonal wires helper (as in the design mock-up)
+function box(el,host){const r=el.getBoundingClientRect(),h=host.getBoundingClientRect();return {l:r.left-h.left,t:r.top-h.top,r:r.right-h.left,b:r.bottom-h.top,cx:(r.left+r.right)/2-h.left,cy:(r.top+r.bottom)/2-h.top}}
+function port(host,x,y,col){const p=document.createElement('div');p.className='port';p.style.left=(x-4.5)+'px';p.style.top=(y-4.5)+'px';if(col)p.style.borderColor=col;host.appendChild(p)}
+function wire(svg,pts,col,dash,w){const d='M'+pts.map(p=>p.join(' ')).join(' L');const e=document.createElementNS('http://www.w3.org/2000/svg','path');
+ e.setAttribute('d',d);e.setAttribute('fill','none');e.setAttribute('stroke',col);e.setAttribute('stroke-width',w||1.5);if(dash)e.setAttribute('stroke-dasharray',dash);svg.appendChild(e);
+ const [x,y]=pts[pts.length-1],[px,py]=pts[pts.length-2];const a=Math.atan2(y-py,x-px),s=6;
+ const t=document.createElementNS('http://www.w3.org/2000/svg','path');t.setAttribute('d',`M${x} ${y} L${x-s*Math.cos(a-0.45)} ${y-s*Math.sin(a-0.45)} L${x-s*Math.cos(a+0.45)} ${y-s*Math.sin(a+0.45)} Z`);t.setAttribute('fill',col);svg.appendChild(t)}
+function label(host,x,y,txt,cls){const l=document.createElement('div');l.className='lbl '+cls;l.style.left=x+'px';l.style.top=y+'px';l.textContent=txt;host.appendChild(l)}
+let drawn=false;
+function draw(){ if(drawn)return; const cv=document.getElementById('cv'),sv=document.getElementById('wires'); if(!cv.offsetParent)return; drawn=true;
+ const E=id=>document.getElementById(id), B=id=>box(E(id),cv), on=id=>!E(id).classList.contains('off');
+ const G='#2f7a52',BL='#3b82f6',RD='#ef4444',GR='#3d4855',AM='#f59e0b', D=cv.dataset;
+ const g=B('n_gate'),a=B('n_argus'),c=B('n_clio'),m=B('n_metis'),t=B('n_themis'),d=B('n_dec'),at=B('n_athena'),h=B('n_human');
+ const y1=g.t+18;
+ [['n_gate','n_argus',g,a,G],['n_argus','n_clio',a,c,BL],['n_clio','n_metis',c,m,BL]].forEach(([s,e,S,T,col])=>{const live=on(e);
+  wire(sv,[[S.r,y1],[T.l-2,y1]],live?col:GR,live?null:'3 3');if(live){port(cv,S.r,y1,col);port(cv,T.l,y1,col)}});
+ const xm1=m.l+80,xm2=m.r-80,themis=on('n_themis');
+ wire(sv,[[xm1,m.b],[xm1,t.t-2]],themis?BL:GR,themis?null:'3 3');
+ if(themis){port(cv,xm1,m.b,BL);port(cv,xm1,t.t,BL);label(cv,xm1-52,(m.b+t.t)/2,'proposal ×'+D.proposals,'b');
+  if(+D.refused>0){wire(sv,[[xm2,t.t],[xm2,m.b+2]],RD,'4 3');port(cv,xm2,t.t,RD);port(cv,xm2,m.b,RD);label(cv,xm2+50,(m.b+t.t)/2,D.refused+' refused','r')}}
+ const yt=d.cy,rule=on('n_dec');
+ wire(sv,[[t.l,yt],[d.r+2,yt]],rule?G:GR,rule?null:'3 3');if(rule){port(cv,t.l,yt,G);if(D.score)label(cv,(t.l+d.r)/2,yt-12,'score '+D.score,'g')}
+ const yes=D.yes==='yes';
+ wire(sv,[[d.l,yt],[at.r+2,yt]],rule&&yes?G:GR,rule&&yes?null:'3 3');
+ if(rule&&yes){port(cv,at.r,yt,G);label(cv,(d.l+at.r)/2,yt-12,'yes · '+D.margin,'g')}
+ wire(sv,[[d.cx,d.b],[d.cx,d.b+30]],rule&&!yes?AM:GR,'3 3');
+ label(cv,d.cx,d.b+41,rule&&!yes?('no · '+D.margin+' → HOLD (logged)'):'no → HOLD (logged)',rule&&!yes?'a':'n');
+ const sent=D.sent==='yes';
+ wire(sv,[[at.l,yt],[h.r+2,yt]],sent?AM:GR,sent?null:'3 3');if(sent){port(cv,at.l,yt,AM);port(cv,h.r,yt,AM)}
+ // ---- Tree-of-Thought elbow wires
+ const tt=document.getElementById('tot');if(tt){const ts=document.getElementById('twires');const T=el=>box(el,tt);
+  tt.querySelectorAll('[data-parent]').forEach(el=>{const S=T(document.getElementById(el.dataset.parent)),X=T(el),mx=S.r+(X.l-S.r)/2,s=el.dataset.state;
+   const col=s==='picked'||s==='kept'?'#2f7a52':s==='hold'?'#5c6773':'#3d4855';
+   wire(ts,[[S.r,S.cy],[mx,S.cy],[mx,X.cy],[X.l-2,X.cy]],col,s==='pruned'?'3 3':null,s==='picked'?2.2:1.5)})}
+}
+// ---- Replay run: show the stages again one after another, in the order they ran
+document.getElementById('replay').onclick=()=>{const order=['n_gate','n_argus','n_clio','n_metis','n_themis','n_dec','n_athena','n_human'].map(i=>document.getElementById(i)).filter(e=>!e.classList.contains('off'));
+ const extra=document.querySelectorAll('#cv .lbl,#cv .port,#wires,#cvw .holdnote');order.forEach(e=>e.style.opacity=.12);extra.forEach(e=>e.style.opacity=0);
+ order.forEach((e,i)=>setTimeout(()=>{e.style.transition='opacity .35s';e.style.opacity=''},500*(i+1)));setTimeout(()=>extra.forEach(e=>{e.style.transition='opacity .4s';e.style.opacity=''}),500*(order.length+1))};
+let view='flow';try{view=localStorage.getItem('mv_talk_view')||'flow'}catch(e){} if(location.hash==='#timeline')view='timeline';
+window.addEventListener('load',()=>{draw();show(view)});
+</script>
 {% endif %}
 {% endblock %}

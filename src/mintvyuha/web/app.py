@@ -15,8 +15,13 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from mintvyuha.agents import approval
+import pandas as pd
+
 from mintvyuha.config import AGENTS as AGENT_LIMITS
+from mintvyuha.config import LLM
 from mintvyuha.data.db import connect, user_session
+from mintvyuha.tools import readers
+from mintvyuha.tools.base import ToolContext
 from mintvyuha.web import auth, queries
 
 HERE = Path(__file__).parent
@@ -120,23 +125,30 @@ def portfolio(request: Request, tab: str = "holdings", run: int | None = None, o
 
 
 @app.get("/aideck", response_class=HTMLResponse)
-def aideck(request: Request, id: int | None = None, note: str | None = None):
+def aideck(request: Request, id: int | None = None, note: str | None = None, status: str = "", horizon: str = ""):
     user = signed_in(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
     with user_session(user["user_id"]) as c:
-        reviews = queries.agent_runs(c)
+        reviews = queries.agent_runs(c, status, horizon)
         chosen = queries.agent_run(c, id) if id is not None else None
         if chosen is None and reviews:
             chosen = queries.agent_run(c, reviews[0]["agent_run_id"])
         if chosen is None:
-            return page(request, user, "aideck", "aideck.html", reviews=[], run=None, note=note)
+            return page(request, user, "aideck", "aideck.html", reviews=reviews, run=None, note=note,
+                        status=status, horizon=horizon)
         steps = queries.agent_steps(c, chosen["agent_run_id"])
+        proposal = queries.proposal(c, chosen["agent_run_id"])
+        ctx = ToolContext(user_id=user["user_id"], agent="athena", as_of=pd.Timestamp.now(tz="Asia/Kolkata"),
+                          horizon=chosen["horizon"], source_run_id=chosen["source_run_id"])
+        registry = {v.id: v for v in readers._user_registry(ctx, c)[0]}      # the values the reviewed run traded with
+        tree = queries.tree(c, chosen["agent_run_id"], chosen["state"])
         context = {
-            "reviews": reviews, "run": chosen, "steps": steps, "flow": queries.flow(steps, chosen),
-            "tree": queries.tree(c, chosen["agent_run_id"], chosen["state"]),
-            "proposal": queries.proposal(c, chosen["agent_run_id"]),
-            "figures": queries.deck_figures(c, chosen, steps), "limits": AGENT_LIMITS, "note": note,
+            "reviews": reviews, "run": chosen, "steps": steps, "proposal": proposal, "status": status, "horizon": horizon,
+            "talk": queries.talk(chosen, steps, proposal, AGENT_LIMITS),
+            "params": queries.parameters(chosen["state"], registry, proposal, chosen["horizon"]),
+            "tree": queries.tree_layout(tree, proposal),
+            "figures": queries.deck_figures(c, chosen, steps), "limits": AGENT_LIMITS, "note": note, "model": LLM["model"],
         }
     return page(request, user, "aideck", "aideck.html", **context)
 

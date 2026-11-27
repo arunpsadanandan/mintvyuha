@@ -79,15 +79,41 @@ def waiting_proposals(c) -> int:
     return c.execute("SELECT count(*) FROM usr.proposals WHERE status = 'waiting'").fetchone()[0]
 
 
-def agent_runs(c) -> list[dict]:
+def _hold_label(reason: str | None) -> str:
+    """A Hold in three or four words, for the table."""
+    r = reason or ""
+    for start, label in (("gate:", "gate"), ("Athena: the best change", "margin < 0.10"), ("Athena: no change", "all below 0.5"),
+                         ("Themis: the backtest", "backtest refused"), ("Metis:", "no valid change"), ("regime changed", "regime change"),
+                         ("Clio", "no finding"), ("no slice", "nothing flagged"), ("the run failed", "failed")):
+        if r.startswith(start) or (start == "Clio" and "lio" in r[:6]):
+            return f"hold · {label}"
+    return "hold"
+
+
+def agent_runs(c, status: str = "", horizon: str = "") -> list[dict]:
     """Every review, newest first, with its proposal if it sent one. Reviews that ended in Hold are listed too."""
-    return _dicts(c.execute(
+    rows = _dicts(c.execute(
         "SELECT r.agent_run_id, r.session, r.horizon, r.source_run_id, r.status, r.result, r.reason, r.regime, "
-        "r.llm_calls, r.cost_usd::float8 AS cost_usd, r.started_at, "
-        "extract(epoch FROM r.finished_at - r.started_at)::float8 AS seconds, p.proposal_id, p.variable_id, p.tier, "
+        "r.llm_calls, r.cost_usd::float8 AS cost_usd, r.started_at, r.state->'judged' AS judged, "
+        "p.proposal_id, p.variable_id, p.tier, p.current_value::float8 AS current_value, "
         "p.new_value::float8 AS new_value, p.themis_score::float8 AS themis_score, p.margin::float8 AS margin, "
         "p.status AS proposal_status, p.decided_by "
         "FROM usr.agent_runs r LEFT JOIN usr.proposals p USING (agent_run_id) ORDER BY r.agent_run_id DESC LIMIT %s", (PAGE,)))
+    out = []
+    for r in rows:
+        judged = r.pop("judged") or []
+        best = next((o for o in judged if o["kind"] == "change"), None)
+        hold = next((o for o in judged if o["kind"] == "hold"), None)
+        if r["proposal_id"] is None and best:                 # a Hold after scoring: show what came closest
+            r.update(variable_id=best["variable_id"], current_value=best.get("current"), new_value=best["new_value"],
+                     tier=best.get("tier"), themis_score=best["themis_score"],
+                     margin=round(best["themis_score"] - hold["themis_score"], 3) if hold else None)
+        r["shown"] = ("pending" if r["proposal_status"] == "waiting" else (r["proposal_status"] or "").replace("_", " ")) \
+            if r["proposal_id"] else _hold_label(r["reason"]) if r["result"] == "hold" else (r["result"] or r["status"])
+        r["bucket"] = r["proposal_status"] or ("hold" if r["result"] == "hold" else "other")
+        if (not status or r["bucket"] == status) and (not horizon or r["horizon"] == horizon):
+            out.append(r)
+    return out
 
 
 def agent_run(c, agent_run_id: int) -> dict | None:
@@ -100,7 +126,7 @@ def agent_run(c, agent_run_id: int) -> dict | None:
 
 def agent_steps(c, agent_run_id: int) -> list[dict]:
     return _dicts(c.execute(
-        "SELECT seq, agent, kind, name, input, output, ms FROM usr.agent_steps WHERE agent_run_id = %s ORDER BY seq",
+        "SELECT seq, agent, kind, name, input, output, ms, created_at FROM usr.agent_steps WHERE agent_run_id = %s ORDER BY seq",
         (agent_run_id,)))
 
 
@@ -117,7 +143,7 @@ def flow(steps: list[dict], run: dict) -> list[dict]:
         else:
             stage = stage_of.get(s["agent"])
         if stage:
-            info = reached.setdefault(stage, {"steps": 0, "ms": 0, "llm": 0})
+            info = reached.setdefault(stage, {"steps": 0, "ms": 0, "llm": 0, "at": s.get("created_at")})
             info["steps"] += 1
             info["ms"] += s["ms"]
             info["llm"] += s["kind"] == "llm"
@@ -126,7 +152,7 @@ def flow(steps: list[dict], run: dict) -> list[dict]:
     out = []
     for i, name in enumerate(FLOW):
         state = "todo" if i > last else "stop" if held and i == last else "done"
-        out.append({"name": name, "state": state, **reached.get(name, {"steps": 0, "ms": 0, "llm": 0})})
+        out.append({"name": name, "state": state, **reached.get(name, {"steps": 0, "ms": 0, "llm": 0, "at": None})})
     return out
 
 
@@ -155,7 +181,7 @@ def proposal(c, agent_run_id: int) -> dict | None:
         "SELECT proposal_id, variable_id, owner, current_value::float8 AS current_value, new_value::float8 AS new_value, "
         "low::float8 AS low, high::float8 AS high, max_step::float8 AS max_step, tier, themis_score::float8 AS themis_score, "
         "hold_score::float8 AS hold_score, margin::float8 AS margin, decision_text, evidence, backtest, status, "
-        "decided_by, decided_at, comment, applied_value::float8 AS applied_value, memory_record "
+        "applies_when, revert_when, decided_by, decided_at, comment, applied_value::float8 AS applied_value, memory_record "
         "FROM usr.proposals WHERE agent_run_id = %s", (agent_run_id,)))
     return rows[0] if rows else None
 
@@ -167,4 +193,193 @@ def deck_figures(c, run: dict, steps: list[dict]) -> dict:
     return {"waiting": counts.get("waiting", 0), "approved": counts.get("approved", 0) + counts.get("approved_with_edit", 0),
             "rejected": counts.get("rejected", 0), "llm_calls": run["llm_calls"], "seconds": run["seconds"] or 0,
             "model_seconds": sum(s["ms"] for s in steps if s["kind"] == "llm") / 1000, "records": records,
-            "cost": run["cost_usd"], "steps": len(steps)}
+            "cost": run["cost_usd"], "steps": len(steps),
+            "rounds": 1 if (run["state"] or {}).get("judged") else 0,
+            "refused": sum(1 for o in (run["state"] or {}).get("judged") or [] if o["kind"] == "change" and o["status"] == "pruned"),
+            "dropped": sum(n.get("ids_dropped", 0) for n in ((run["state"] or {}).get("tree") or {}).get("nodes") or [])}
+
+
+def _short(text, limit: int = 76) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _step(steps: list[dict], agent: str, name: str) -> dict | None:
+    return next((s for s in steps if s["agent"] == agent and s["name"] == name), None)
+
+
+def _answer(step: dict) -> dict:
+    """The JSON object inside a model's stored answer, or {} when it could not be read."""
+    import json
+    import re
+    match = re.search(r"\{.*\}", (step.get("output") or {}).get("text") or "", re.DOTALL)
+    try:
+        return json.loads(match.group(0)) if match else {}
+    except ValueError:
+        return {}
+
+
+def talk(run: dict, steps: list[dict], proposal: dict | None, limits: dict) -> dict:
+    """What each node of the flow shows, worked out from the stored steps. No values are made up: a node the
+    review did not reach is marked `off`, and the node it stopped at is marked `stop`."""
+    state = run["state"] or {}
+    stages = {f["name"]: f for f in flow(steps, run)}
+
+    def node(stage: str, **extra) -> dict:
+        f = stages[stage]
+        return {"state": {"todo": "off"}.get(f["state"], f["state"]), "seconds": f["ms"] / 1000, "steps": f["steps"],
+                "at": f["at"], **extra}
+
+    # Gate
+    gate_step = _step(steps, "gate", "change-control checks")
+    facts, verdict = (gate_step["input"], gate_step["output"]) if gate_step else ({}, {})
+    ok = lambda good: " ✓" if good else " ✗"
+    gate = node("gate", kv=[] if not gate_step else [
+        ("Data load", f"{facts['stocks_today']:,} / {facts['stocks_before']:,}", None),
+        ("Cooldown", "clear ✓" if facts["days_since_change"] is None or facts["days_since_change"] >= limits["cooldown_days"]
+         else f"{facts['days_since_change']} days ✗", None),
+        ("Closed trades", f"{facts['closed_trades']} ≥ {limits['min_trades']}" + ok(facts["closed_trades"] >= limits["min_trades"]), None),
+        ("Sessions traded", f"{facts['sessions_traded']} ≥ {limits['min_sessions']}" + ok(facts["sessions_traded"] >= limits["min_sessions"]), None),
+        ("Budget", "within caps ✓" if facts["budget_ok"] else "cap reached ✗", None),
+        ("Result", "continue" if verdict.get("passed") else "hold", None)])
+
+    # Argus
+    regime = state.get("regime") or {}
+    m = regime.get("measures") or {}
+    argus = node("argus", summary=regime.get("summary"), kv=[] if not regime else [
+        ("Regime", regime["regime"].replace("_", " "), None),
+        ("20-day move", f"{m.get('move_20d_pct', 0):+.1f}%", None),
+        ("Volatility 10d / 60d", f"{m.get('vol_10d', 0):.2f}% / {m.get('vol_60d', 0):.2f}%", None),
+        ("Level vs 20d · 50d", f"{m.get('level', 0):.1f} · {m.get('sma_20', 0):.1f} · {m.get('sma_50', 0):.1f}", None)],
+        tool=f"▸ market_index(days=120) → {m.get('sessions_used', 0)} sessions" if m else None)
+
+    # Clio: the Thought / Action / Observation lines
+    lines = []
+    for s in steps:
+        if s["agent"] != "clio" or s["kind"] != "llm":
+            continue
+        a = _answer(s)
+        if a.get("thought"):
+            lines.append(("t", "Thought", _short(a["thought"], 130)))
+        if a.get("action"):
+            args = ", ".join(f"{k}={v}" for k, v in (a["action"].get("args") or {}).items())
+            lines.append(("a", "Action", _short(f"{a['action'].get('tool')}({args})", 110)))
+            after = next((x for x in steps if x["seq"] > s["seq"] and x["agent"] == "clio" and x["kind"] == "tool"), None)
+            if after:
+                out = after["output"] or {}
+                seen = out.get("data", out.get("error", {}))
+                brief = seen.get("summary") or {k: (len(v) if isinstance(v, list) else v) for k, v in seen.items()
+                                                if k in ("trades", "bars", "scorecards", "code", "message", "close", "atr_14")}
+                lines.append(("o", "Observe", _short(brief, 120)))
+        if (a.get("finding") or {}).get("pattern"):
+            lines.append(("t", "Finding", _short(f"{a['finding']['pattern']}: {a['finding'].get('summary', '')}", 150)))
+    flagged, finding = state.get("flagged") or {}, state.get("finding") or {}
+    clio = node("clio", lines=lines, finding=finding, chips=[] if not flagged else [
+        f"{flagged['time_window'].replace('_', ' ')} slice", f"{flagged['trades']} trades", f"{flagged['expectancy_r']:+.2f}R",
+        f"{flagged['win_rate_pct']:.0f}% wins"])
+
+    # Metis
+    nodes = (state.get("tree") or {}).get("nodes") or []
+    diagnoses = [n for n in nodes if n["level"] == 1]
+    kept = [n for n in diagnoses if n["status"] == "kept"]
+    candidates = state.get("candidates") or []
+    best = candidates[0] if candidates else None
+    cited = sorted({i for n in nodes for i in n.get("evidence", [])})
+    metis = node("metis", cited=cited, best=best, kv=[] if not diagnoses else [
+        ("Diagnoses", f"{len(diagnoses)} → beam {len(kept)}", None),
+        ("Changes", f"{sum(1 for n in nodes if n['level'] == 2 and n.get('kind') == 'change')} proposed · {len(candidates)} pass checks", None),
+        ("Best leaf", f"{best['variable_id'].split('.')[-1]} {best['current']:g} → {best['new_value']:g}" if best else "Hold only", "acc"),
+        ("Condition", _short(best["applies_when"], 34) if best else "—", None)])
+
+    # Themis
+    judged = state.get("judged") or []
+    hold = next((o for o in judged if o["kind"] == "hold"), None)
+    changes = [o for o in judged if o["kind"] == "change"]
+    backtest = state.get("backtest")
+    rows = [(o["variable_id"].split(".")[-1] + f" → {o['new_value']:g}",
+             f"{o['themis_score']:.3f}" + (" ✗" if o["status"] == "pruned" else ""), "down" if o["status"] == "pruned" else None)
+            for o in changes[:3]]
+    if hold:
+        rows.append(("Hold", f"{hold['themis_score']:.3f}", None))
+    if backtest:
+        held = backtest["comparison"]["held_out"]
+        if held["baseline"]["expectancy_r"] is not None and held["variant"]["expectancy_r"] is not None:
+            rows.append(("Held-out", f"{held['baseline']['expectancy_r']:+.2f}R → {held['variant']['expectancy_r']:+.2f}R",
+                         "up" if (held["change_r"] or 0) > 0 else "down"))
+        rows.append(("Backtest", "passed ✓" if backtest["passed"] else "refused ✗", None if backtest["passed"] else "down"))
+    themis = node("themis", kv=rows, refused=sum(1 for o in changes if o["status"] == "pruned"), offered=len(changes))
+    if stages["backtest"]["state"] == "stop":
+        themis["state"] = "stop"
+
+    # The margin rule and Athena
+    top = next((o for o in changes if o["status"] == "kept"), None)
+    margin = proposal["margin"] if proposal else (round(top["themis_score"] - hold["themis_score"], 3) if top and hold else None)
+    picked = stages["pick"]["state"] != "todo"
+    rule = {"state": "off" if not picked else "stop" if stages["pick"]["state"] == "stop" else "done", "margin": margin,
+            "score": top["themis_score"] if top else None, "yes": bool(proposal) or stages["backtest"]["state"] != "todo"}
+    athena = node("send", kv=[] if not proposal else [
+        ("Rule", "top surviving leaf", None), ("Margin vs Hold", f"{proposal['margin']:+.3f}", "up"),
+        ("Re-validated", "checks pass ✓", None), ("Route", f"your decision · {proposal['tier']}", None)])
+    if not proposal and picked and stages["backtest"]["state"] == "todo":
+        athena = {"state": "stop", "seconds": stages["pick"]["ms"] / 1000, "steps": stages["pick"]["steps"],
+                  "at": stages["pick"]["at"], "kv": [
+            ("Rule", "top surviving leaf", None), ("Margin vs Hold", f"{margin:+.3f}" if margin is not None else "—", "down"),
+            ("Needed", "+0.100", None), ("Route", "Hold", None)]}
+
+    human = {"state": "off" if not proposal else "done", "kv": [] if not proposal else [
+        ("Status", "pending" if proposal["status"] == "waiting" else proposal["status"].replace("_", " "),
+         "amb" if proposal["status"] == "waiting" else None),
+        ("Approver", proposal["decided_by"] or "admin / trader", None),
+        ("On approve", "new version of your values", None),
+        ("Applies to", "plans made afterwards", None)]}
+    return {"gate": gate, "argus": argus, "clio": clio, "metis": metis, "themis": themis, "rule": rule, "athena": athena,
+            "human": human, "hold": run["result"] == "hold"}
+
+
+def parameters(state: dict, registry: dict, proposal: dict | None, horizon: str) -> list[dict]:
+    """One row per value the review considered: now, proposed, range and step, and what the code checks said."""
+    scores = {(o.get("variable_id"), o.get("new_value")): o for o in state.get("judged") or [] if o["kind"] == "change"}
+    rows, seen = [], set()
+    for n in (state.get("tree") or {}).get("nodes") or []:
+        if n["level"] != 2 or n.get("kind") != "change" or (n["variable_id"], n["new_value"]) in seen:
+            continue
+        seen.add((n["variable_id"], n["new_value"]))
+        v = registry.get(n["variable_id"])
+        scored = scores.get((n["variable_id"], n["new_value"]))
+        picked = bool(proposal and proposal["variable_id"] == n["variable_id"] and proposal["new_value"] == n["new_value"])
+        if n["status"] == "pruned":
+            why = n["reason"].lower()
+            short = next((label for word, label in (("larger than", "step"), ("step", "step"), ("range", "range"), ("between", "range"),
+                                                    ("lock", "tier"), ("tier", "tier"), ("evidence", "citations"), ("cit", "citations"),
+                                                    ("registry", "registry"), ("no variable", "registry")) if word in why), "check")
+            check = ("r", "✗ " + short, n["reason"])
+        elif scored and scored["status"] == "pruned":
+            check = ("r", "✗ Themis " + f"{scored['themis_score']:.2f}", scored.get("reason") or "scored below 0.5 by Themis")
+        else:
+            check = ("g", "✓ sent" if picked else "✓", "passed every code check")
+        rows.append({"variable_id": n["variable_id"], "now": v.current if v else n.get("current"), "new": n["new_value"],
+                     "low": v.low if v else None, "high": v.high if v else None, "step": v.max_step if v else None,
+                     "tier": v.tier if v else None, "check": check, "picked": picked,
+                     "themis": scored["themis_score"] if scored else None})
+    touched = {r["variable_id"] for r in rows}
+    for v in sorted(registry.values(), key=lambda v: (v.tier == "LOCK", v.id)):      # the rest: what else could be changed
+        if v.id in touched or v.horizon != horizon or not isinstance(v.current, (int, float)) or isinstance(v.current, bool):
+            continue
+        rows.append({"variable_id": v.id, "now": v.current, "new": None, "low": v.low, "high": v.high, "step": v.max_step,
+                     "tier": v.tier, "check": ("", "lock" if v.tier == "LOCK" else "—", "not proposed in this review"),
+                     "picked": False, "themis": None})
+    return rows
+
+
+def tree_layout(diagnoses: list[dict], proposal: dict | None) -> dict:
+    """Grid rows for the tree drawing: each diagnosis spans the rows of its leaves."""
+    row, out = 1, []
+    for i, d in enumerate(diagnoses, start=1):
+        leaves = d["children"] or []
+        span = max(1, len(leaves))
+        out.append({**d, "id": f"d{i}", "row": row, "span": span, "leaves": [
+            {**n, "id": f"d{i}c{j}", "row": row + j,
+             "picked": bool(proposal and n.get("variable_id") == proposal["variable_id"] and n.get("new_value") == proposal["new_value"])}
+            for j, n in enumerate(leaves)]})
+        row += span
+    return {"diagnoses": out, "rows": max(1, row - 1)}
