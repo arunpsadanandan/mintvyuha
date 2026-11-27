@@ -80,12 +80,19 @@ def _chat(messages: list[dict]) -> Reply:
 
 
 _transport: Callable[[list[dict]], Reply] = _chat
+current_agent = ""        # who is asking right now; a recording gives an answer only to the agent it was recorded for
 
 
 def set_transport(fn: Callable[[list[dict]], Reply] | None) -> None:
     """Replace the network call. Tests use a scripted stand-in, so they cost nothing and need no key."""
     global _transport
     _transport = fn or _chat
+
+
+def source() -> dict:
+    """Who answers the agents: the live model, a recording or a scripted stand-in (agents/replay.py)."""
+    describe = getattr(_transport, "describe", None)
+    return describe() if describe else {"kind": "live"}
 
 
 def budget_left(c, user_id: int) -> tuple[bool, dict]:
@@ -115,6 +122,8 @@ def ask(c, user_id: int, agent: str, messages: list[dict], agent_run_id: int | N
         raise BudgetReached(f"LLM spending cap reached: {numbers}")
     started = time.monotonic()
     reply, error = None, None
+    global current_agent
+    current_agent = agent
     try:
         reply = _transport(messages)
     except LLMFailed as exc:

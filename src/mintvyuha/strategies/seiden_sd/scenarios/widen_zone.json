@@ -1,0 +1,27 @@
+{
+ "kind": "scripted",
+ "title": "Widen the widest allowed zone by one step",
+ "about": "A scripted stand-in answers in place of the model, so that a review reaches a proposal and the code checks, scoring, margin rule, backtest and approval can be shown end to end. The change is the one the measured backtests of 27 Nov found to pass the pass rule on swing run 5. It is not a model's opinion.",
+ "regime_note": "Scripted note: the regime label was decided by the coded rules from the equal-weight index.",
+ "finding": {
+  "pattern": "threshold",
+  "summary": "Scripted finding: the losing trades end at the first stop on narrow zones, on many dates and symbols, which points at a setting and not at one event.",
+  "evidence": ["most trades of the slice ended at the initial stop"]
+ },
+ "diagnosis": {
+  "name": "zone_width_too_tight",
+  "claim": "Scripted diagnosis: the limit on zone width leaves only narrow zones, whose stops sit inside normal noise.",
+  "reasoning": "The records about the zone-width setting are cited as retrieved."
+ },
+ "change": {
+  "variable_id": "seiden_sd.max_zone_width_atr_mult",
+  "new_value": 1.75,
+  "applies_when": "all regimes",
+  "revert_when": "the held-out result of the next 30 sessions is worse than before the change",
+  "claim": "Scripted change: allow zones up to 1.75 ATR wide, one step above the current 1.5."
+ },
+ "scores": {
+  "change": {"evidence_support": 0.75, "regime_fit": 0.7, "contradiction": 0.2, "risk": 0.25, "note": "Scripted score: one step, inside the range, backed by the cited records."},
+  "hold": {"evidence_support": 0.4, "regime_fit": 0.4, "contradiction": 0.6, "risk": 0.0, "note": "Scripted score: Hold carries no change risk but leaves the flagged slice as it is."}
+ }
+}

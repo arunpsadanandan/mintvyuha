@@ -41,7 +41,7 @@ out: {{ s.output | pretty | truncate(5000) }}</pre>{% endif %}</details>{% endfo
   {% set q = ('&status=' ~ status if status else '') ~ ('&horizon=' ~ horizon if horizon else '') %}
   <div class="tw deck"><table><thead><tr><th>Date</th><th>Run</th><th>Horizon</th><th>Proposal</th><th>Tier</th><th style="text-align:right">Themis</th><th style="text-align:right">vs Hold</th><th>Status</th><th>By</th></tr></thead><tbody>
   {% for r in reviews %}<tr class="{{ 'pick' if r.agent_run_id == run.agent_run_id }}" onclick="location='/aideck?id={{ r.agent_run_id }}{{ q }}'">
-   <td class="m">{{ r.started_at | ist('%d %b %H:%M') }}</td><td class="m"><a href="/aideck?id={{ r.agent_run_id }}{{ q }}">{{ r.agent_run_id }}</a></td><td>{{ r.horizon | capitalize }}</td>
+   <td class="m">{{ r.started_at | ist('%d %b %H:%M') }}</td><td class="m"><a href="/aideck?id={{ r.agent_run_id }}{{ q }}">{{ r.agent_run_id }}</a>{% if r.source != 'live' %} <span class="tag {{ 'r' if r.source == 'scripted' else 'a' }}" title="{{ 'A scripted stand-in answered for the model' if r.source == 'scripted' else 'Recorded model answers were read back' }}">{{ 'S' if r.source == 'scripted' else 'R' }}</span>{% endif %}</td><td>{{ r.horizon | capitalize }}</td>
    <td class="m {{ 'dim' if not r.proposal_id }}">{% if r.variable_id %}{{ r.variable_id }} {{ '%g' | format(r.current_value) if r.current_value is not none else '' }} → {{ '%g' | format(r.new_value) }}{% else %}— {{ (r.reason or 'no change proposed') | truncate(64) }} —{% endif %}</td>
    <td>{% if r.tier %}<span class="tag {{ 'b' if r.tier == 'T1' else 'a' }}">{{ r.tier }}</span>{% endif %}</td>
    <td class="n">{{ '%.2f' | format(r.themis_score) if r.themis_score is not none else '—' }}</td>
@@ -54,6 +54,8 @@ out: {{ s.output | pretty | truncate(5000) }}</pre>{% endif %}</details>{% endfo
  <div class="card" style="margin-bottom:12px">
   <div class="ch"><h3>Agent talk · run {{ run.agent_run_id }}</h3>
    <span class="tag">{{ run.horizon }} · session {{ run.session }}{% if run.regime %} · {{ run.regime | replace('_', ' ') }}{% endif %}</span>
+   {% set src = run.state.get('model_source') or {} %}{% if src.kind == 'recorded' %}<span class="tag a" title="The answers of {{ src.model }} recorded {{ src.recorded_at }} were read back from {{ src.file }}; {{ src.same_prompt }} of {{ src.answers_used }} prompts were identical to the recorded ones. Every code check ran again.">RECORDED ANSWERS · {{ src.file }}</span>
+   {% elif src.kind == 'scripted' %}<span class="tag r" title="{{ src.title }}. A stand-in written in code answered in place of the model. Every code check, the backtest and the approval ran as usual.">SCRIPTED STAND-IN · not a model's opinion</span>{% endif %}
    <span class="seg"><span id="sg_flow" class="on">⌗ Flow</span><span id="sg_tl">☰ Timeline</span></span>
    <span class="meta lg"><span><i style="background:#0e1c33;border:1px solid #3b82f6"></i>agent (LLM)</span><span><i style="border:1px dashed #5c6773"></i>code / rule</span><span><i style="border:1px dashed #b7791f"></i>human</span></span></div>
 
@@ -138,7 +140,7 @@ out: {{ s.output | pretty | truncate(5000) }}</pre>{% endif %}</details>{% endfo
    {% if proposal %}<h3>Decision · {{ proposal.variable_id }} {{ '%g' | format(proposal.current_value) }} → {{ '%g' | format(proposal.new_value) }}</h3>
     <span class="st {{ {'waiting': 'p', 'approved': 'a', 'approved_with_edit': 'a', 'rejected': 'r'}.get(proposal.status, 'h') }}">{{ 'pending' if proposal.status == 'waiting' else proposal.status | replace('_', ' ') }}</span><span class="tag {{ 'b' if proposal.tier == 'T1' else 'a' }}">{{ proposal.tier }}</span>
    {% else %}<h3>Decision · no change proposed</h3><span class="st h">hold</span>{% endif %}
-   <span class="meta">admin / trader can decide · reviewer_ro sees read-only</span></div>
+   <span class="meta">{% if (run.state.get('model_source') or {}).kind == 'scripted' %}<span class="down">scripted stand-in answered for the model</span> · {% elif (run.state.get('model_source') or {}).kind == 'recorded' %}recorded model answers · {% endif %}admin / trader can decide · reviewer_ro sees read-only</span></div>
   <div class="cb dec">
    {% if proposal %}
    <div><div class="desc">{{ proposal.decision_text }}</div>

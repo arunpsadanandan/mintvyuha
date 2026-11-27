@@ -10,7 +10,9 @@
   tool --user U --agent A NAME [JSON]      call one agent tool the way that agent would
   mcp-serve --user U --agent A [--run N]   serve that agent's tools over MCP (standard input and output)
   llm-check --user U                       one small LLM call through the routing rules; shows provider and cost
-  agents-run --user U --run N [--session D]   the end-of-day agent review of a stored run
+  agents-run --user U --run N [--session D] [--record FILE | --replay FILE]
+                                           the end-of-day agent review of a stored run; --record saves the live
+                                           model's answers, --replay answers from a file and needs no API key
   agents-show --user U [--id K]            list agent runs, or print one run step by step
   proposals --user U                       list the proposals waiting for, or decided by, that user
   setting-set --user U --id VARIABLE --value V --reason "..."
@@ -188,7 +190,19 @@ def cmd_agents_run(args) -> None:
         row = c.execute("SELECT horizon, date_to FROM usr.runs WHERE run_id = %s", (args.run,)).fetchone()
     if row is None:
         raise SystemExit(f"{args.user} has no run {args.run}")
-    print(json.dumps(run_agents(user_id, row[0], args.session or row[1], args.run), indent=2))
+    from mintvyuha.agents import llm, replay
+    recorder = None
+    if args.replay:
+        llm.set_transport(replay.load(args.replay))             # no model service is called and no key is needed
+    elif args.record:
+        recorder = replay.Recorder(args.record, args.note or "")
+        llm.set_transport(recorder)
+    outcome = run_agents(user_id, row[0], args.session or row[1], args.run)
+    if recorder is not None:
+        recorder.save(outcome)
+        outcome["recorded_to"] = str(recorder.path)
+    outcome["model_source"] = llm.source()
+    print(json.dumps(outcome, indent=2))
 
 
 def cmd_agents_show(args) -> None:
@@ -357,6 +371,10 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--user", required=True)
     p.add_argument("--run", type=int, required=True, help="the stored trading run to review")
     p.add_argument("--session", help="the session reviewed, YYYY-MM-DD; default: the run's last session")
+    source = p.add_mutually_exclusive_group()
+    source.add_argument("--record", metavar="FILE", help="use the live model and save its answers to FILE")
+    source.add_argument("--replay", metavar="FILE", help="answer from FILE (a recording or a scripted scenario); no key needed")
+    p.add_argument("--note", help="with --record: a line stored in the file, e.g. what was reviewed")
     p.set_defaults(func=cmd_agents_run)
 
     p = sub.add_parser("agents-show", help="list agent runs, or print one step by step")

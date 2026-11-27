@@ -158,13 +158,14 @@ class AgentRun:
     # ------------------------------------------------------------------ the end
     def finish(self, result: str, reason: str | None = None, regime: str | None = None,
                state: dict | None = None, failed: bool = False) -> dict:
-        self.log("athena", "decision", result, {"reason": reason}, state or {})
+        state = {**(state or {}), "model_source": llm.source()}      # live model, recording or stand-in: always stored
+        self.log("athena", "decision", result, {"reason": reason}, state)
         with user_session(self.user_id) as c:
             c.execute(
                 "UPDATE usr.agent_runs SET status = %s, result = %s, reason = %s, regime = %s, llm_calls = %s, "
                 "cost_usd = %s, finished_at = now(), state = %s WHERE agent_run_id = %s",
                 ("failed" if failed else "done", result, reason, regime, self.llm_calls, self.cost,
-                 Jsonb(to_plain(state or {})), self.id))
+                 Jsonb(to_plain(state)), self.id))
         return {"agent_run_id": self.id, "session": str(self.session), "result": result, "reason": reason,
                 "regime": regime, "llm_calls": self.llm_calls, "cost_usd": round(self.cost, 6),
                 "steps": self.seq, "trace_file": str(self.trace_file)}

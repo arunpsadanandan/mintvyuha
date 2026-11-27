@@ -152,6 +152,7 @@ def agent_runs(c, status: str = "", horizon: str = "") -> list[dict]:
     rows = _dicts(c.execute(
         "SELECT r.agent_run_id, r.session, r.horizon, r.source_run_id, r.status, r.result, r.reason, r.regime, "
         "r.llm_calls, r.cost_usd::float8 AS cost_usd, r.started_at, r.state->'judged' AS judged, "
+        "COALESCE(r.state->'model_source'->>'kind', 'live') AS source, "
         "p.proposal_id, p.variable_id, p.tier, p.current_value::float8 AS current_value, "
         "p.new_value::float8 AS new_value, p.themis_score::float8 AS themis_score, p.margin::float8 AS margin, "
         "p.status AS proposal_status, p.decided_by "

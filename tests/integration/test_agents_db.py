@@ -613,3 +613,73 @@ def test_settings_pages_change_only_what_the_role_allows(world):
         with connect() as conn:
             conn.execute("DELETE FROM app.users WHERE username = ANY(%s)", (list(extra),))
             conn.execute("DELETE FROM app.audit_log WHERE actor = ANY(%s)", (list(extra),))
+
+
+def test_a_review_can_be_recorded_replayed_or_scripted_without_a_model(world, small, tmp_path):
+    """GEN-016: a recording gives the same review again with no model call; a recording that does not fit ends in Hold;
+    a scripted stand-in cites only records that were retrieved; every stored review says who answered."""
+    import json
+
+    from mintvyuha.agents import replay
+
+    answers = [REGIME, LOOK, finding(world.trade_ids[:2]), L1, L2, VERDICT]
+    file = tmp_path / "review.json"
+    recorder = replay.Recorder(file, "a test review")
+    original = llm._chat                                     # the recorder calls the real service; stand in for it here
+    llm._chat = lambda messages: llm.Reply(answers.pop(0), prompt_tokens=100, completion_tokens=20, cost_usd=0.001, provider="test")
+    try:
+        llm.set_transport(recorder)
+        first = run_agents(world.owner, "swing", SESSION, world.run)
+        recorder.save(first)
+    finally:
+        llm._chat = original
+    saved = json.loads(file.read_text())
+    assert first["result"] == "proposal" and saved["kind"] == "recorded"
+    assert [c["agent"] for c in saved["calls"]] == ["argus", "clio", "clio", "metis", "metis", "themis"]
+
+    def source(agent_run_id):
+        return rows(world.owner, "SELECT state->'model_source' FROM usr.agent_runs WHERE agent_run_id = %s", agent_run_id)[0][0]
+
+    with user_session(world.owner) as c:                     # the first proposal is still waiting: clear it, as `small` does
+        c.execute("DELETE FROM usr.proposals")
+    llm.set_transport(replay.load(file))
+    again = run_agents(world.owner, "swing", SESSION, world.run)
+    assert (again["result"], again["llm_calls"], again["cost_usd"]) == ("proposal", 6, 0.0)
+    assert source(first["agent_run_id"])["kind"] == "live"
+    assert source(again["agent_run_id"]) | {"recorded_at": 0} == {
+        "kind": "recorded", "file": "review.json", "model": saved["model"], "recorded_at": 0, "answers_used": 6,
+        "answers_in_file": 6, "same_prompt": source(again["agent_run_id"])["same_prompt"]}
+    assert {r[0] for r in rows(world.owner, "SELECT provider FROM usr.llm_calls WHERE agent_run_id = %s",
+                               again["agent_run_id"])} == {"recorded"}
+
+    saved["calls"] = saved["calls"][1:]                      # some other review's recording: its first answer was Clio's
+    file.write_text(json.dumps(saved))
+    with user_session(world.owner) as c:
+        c.execute("DELETE FROM usr.proposals")
+    llm.set_transport(replay.load(file))
+    wrong = run_agents(world.owner, "swing", SESSION, world.run)
+    assert wrong["result"] == "hold" and "does not fit this review" in wrong["reason"]
+
+    scenario = tmp_path / "scenario.json"
+    scenario.write_text(json.dumps({
+        "kind": "scripted", "title": "a wider target",
+        "finding": {"pattern": "threshold", "summary": "Stopped out the next session."},
+        "diagnosis": {"name": "target_too_near", "claim": "the target is too near"},
+        "change": {"variable_id": "swing.target_r", "new_value": 2.5, "applies_when": "all regimes", "revert_when": "results worsen",
+                   "claim": "one step further"},
+        "scores": {"change": {"evidence_support": 0.8, "regime_fit": 0.8, "contradiction": 0.1, "risk": 0.3, "note": "scripted"},
+                   "hold": {"evidence_support": 0.3, "regime_fit": 0.5, "contradiction": 0.5, "risk": 0.2, "note": "scripted"}}}))
+    llm.set_transport(replay.load(scenario))
+    staged = run_agents(world.owner, "swing", SESSION, world.run)
+    state = rows(world.owner, "SELECT state FROM usr.agent_runs WHERE agent_run_id = %s", staged["agent_run_id"])[0][0]
+    assert staged["result"] == "proposal" and state["model_source"]["kind"] == "scripted"
+    assert state["finding"]["trade_ids"] and state["finding"]["ids_dropped"] == 0            # real trades from the prompt
+    change = next(n for n in state["tree"]["nodes"] if n["level"] == 2 and n.get("kind") == "change")
+    assert change["evidence"] and change["ids_dropped"] == 0 and set(change["evidence"]) <= set(state["tree"]["records"])
+    page = signed_in_client(NAMES[0], "trader").get(f"/aideck?id={staged['agent_run_id']}").text
+    assert "SCRIPTED STAND-IN" in page and "scripted stand-in answered for the model" in page
+
+    llm.set_transport(None)
+    (tmp_path / "other.json").write_text("{}")
+    with pytest.raises(ValueError, match="not a replay file"):
+        replay.load(tmp_path / "other.json")
