@@ -1,70 +1,93 @@
 {% extends "base.html" %}
 {% block title %}Portfolio{% endblock %}
 {% block heading %}Portfolio{% endblock %}
-{% block sub %}{% if run %}holdings and orders · {{ run.kind }} {{ run.run_id }} · {{ run.strategy_key }} · {{ run.date_from }} to {{ run.date_to }}{% else %}no runs stored yet{% endif %}{% endblock %}
-{% block pills %}{% if run %}<span class="pill"><span class="dot amber"></span>REPLAY · run {{ run.run_id }}</span>{% endif %}{% endblock %}
+{% block sub %}holdings and orders across linked accounts and brokers{% endblock %}
+{% macro link(tab_name, sort_key=None, direction=None, at=0, extra='') %}?tab={{ tab_name }}{% for k, v in f.items() %}{% if v %}&{{ k }}={{ v | urlencode }}{% endif %}{% endfor %}&sort={{ sort_key or sort }}&dir={{ direction or dir }}{% if at %}&offset={{ at }}{% endif %}{{ extra }}{% endmacro %}
+{% macro th(tab_name, key, label, right=False) %}<th class="{{ 'sorted' if sort == key }}" {% if right %}style="text-align:right"{% endif %} onclick="location='{{ link(tab_name, key, 'asc' if sort == key and dir == 'desc' else 'desc') }}'">{{ label }}{% if sort == key %}<span class="s">{{ '▼' if dir == 'desc' else '▲' }}</span>{% endif %}</th>{% endmacro %}
+{% macro pick(name, label, options, all_label='All') %}<label class="chip {{ 'on' if f[name] }}">{{ label }} <select name="{{ name }}" onchange="this.form.submit()"><option value="">{{ all_label }}</option>{% for value, text in options %}<option value="{{ value }}" {{ 'selected' if f[name] == value }}>{{ text }}</option>{% endfor %}</select></label>{% endmacro %}
 {% block body %}
 {% if not run %}
  <div class="card"><div class="cb" style="color:var(--muted)">Nothing to show yet. Run a backtest for this user and it will appear here.</div></div>
 {% else %}
- {% set q = '&run=' ~ run.run_id %}
  <div class="ptabs">
-  <a class="{{ 'on' if tab == 'holdings' }}" href="?tab=holdings{{ q }}">Holdings<b>{{ holding_total }}</b></a>
-  <a class="{{ 'on' if tab == 'orders' }}" href="?tab=orders{{ q }}">Order history<b>{{ order_total | num(0) }}</b></a>
-  <form class="runpick" method="get"><input type="hidden" name="tab" value="{{ tab }}">
-   <select name="run" onchange="this.form.submit()">{% for r in runs %}
-    <option value="{{ r.run_id }}" {{ 'selected' if r.run_id == run.run_id }}>{{ r.kind }} {{ r.run_id }} · {{ r.date_from }} to {{ r.date_to }}</option>{% endfor %}
-   </select></form>
+  <a class="{{ 'on' if tab == 'holdings' }}" href="?tab=holdings">Holdings<b>{{ holding_total }}</b></a>
+  <a class="{{ 'on' if tab == 'orders' }}" href="?tab=orders">Order history<b>{{ order_total | num(0) }}</b></a>
  </div>
 
  {% if tab == 'holdings' %}
  <div class="r6">
-  <div class="tile"><div class="l">Invested</div><div class="v">{{ tiles.invested | inr }}</div><div class="d">{{ holding_total }} positions</div></div>
-  <div class="tile"><div class="l">Current value</div><div class="v">{{ tiles.value | inr }}</div><div class="d">at the close of {{ run.date_to }}</div></div>
-  <div class="tile"><div class="l">Unrealised P&amp;L</div><div class="v {{ 'pos' if tiles.pnl >= 0 else 'neg' }}">{{ tiles.pnl | signed_inr }}</div><div class="d">{{ tiles.up }} up / {{ tiles.down }} down</div></div>
-  <div class="tile"><div class="l">Day change</div><div class="v {{ 'pos' if tiles.day >= 0 else 'neg' }}">{{ tiles.day | signed_inr }}</div><div class="d">vs previous close</div></div>
-  <div class="tile"><div class="l">Available cash</div><div class="v">{{ tiles.cash | inr }}</div><div class="d">{{ run.horizon }} account</div></div>
-  <div class="tile"><div class="l">At risk to SL</div><div class="v amb">{{ tiles.at_risk | inr }}</div><div class="d">loss if every stop is hit</div></div>
+  <div class="tile"><div class="l">Invested</div><div class="v">{{ tiles.invested | inr }}</div><div class="d">{{ holding_total }} positions · {{ tiles.accounts }} account{{ 's' if tiles.accounts != 1 }}</div></div>
+  <div class="tile"><div class="l">Current value</div><div class="v">{{ tiles.value | inr }}</div><div class="d">at the close of {{ run.date_to.strftime('%d %b') }}</div><div class="spark" id="s1"></div></div>
+  <div class="tile"><div class="l">Unrealised P&amp;L</div><div class="v {{ 'up' if tiles.pnl >= 0 else 'down' }}">{{ tiles.pnl | signed_inr }}</div><div class="d">{{ '%+.2f' | format(tiles.pnl_pct) }}% · {{ tiles.up }} up / {{ tiles.down }} down</div></div>
+  <div class="tile"><div class="l">Day change</div><div class="v {{ 'up' if tiles.day >= 0 else 'down' }}">{{ tiles.day | signed_inr }}</div><div class="d">{{ '%+.2f' | format(tiles.day_pct) }}% vs prev close</div></div>
+  <div class="tile"><div class="l">Available cash</div><div class="v">{{ tiles.cash | inr }}</div><div class="d">across linked accounts</div></div>
+  <div class="tile"><div class="l">At risk to SL</div><div class="v amb">{{ tiles.at_risk | inr }}</div><div class="d">{{ '%.1f' | format(tiles.risk_pct) }}% of value · {{ tiles.near_stop }} near SL</div></div>
  </div>
  <div class="card">
-  <div class="tw"><table><thead><tr><th>Account</th><th>Symbol</th><th>Horizon</th><th style="text-align:right">Qty</th><th style="text-align:right">Avg cost</th><th style="text-align:right">LTP</th><th style="text-align:right">Invested</th><th style="text-align:right">Value</th><th class="sorted" style="text-align:right">Unrealised<span class="s">▼</span></th><th style="text-align:right">Day</th><th>SL / TGT</th><th style="text-align:right">Days</th><th>Source</th></tr></thead><tbody>
+  <form class="tb" method="get"><input type="hidden" name="tab" value="holdings"><input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="dir" value="{{ dir }}">
+   <input class="srch" name="q" value="{{ f.q }}" placeholder="⌕ Search symbol…">
+   {{ pick('account', 'Account', accounts | map('list_pair') | list, 'All (' ~ (accounts | length) ~ ')') }}
+   {{ pick('broker', 'Broker', brokers | map('list_pair') | list) }}
+   {{ pick('horizon', 'Horizon', [('swing', 'Swing'), ('intraday', 'Intraday')]) }}
+   {{ pick('pnl', 'P&L', [('profit', 'In profit'), ('loss', 'In loss')], 'Any') }}
+   {{ pick('source', 'Source', [('plan', 'Plan'), ('manual', 'Manual')], 'Plan + manual') }}
+   <a style="margin-left:auto" class="chip" href="{{ link('holdings', extra='&export=holdings') }}">⇩ Export CSV</a></form>
+  <div class="tw"><table id="th"><thead><tr>{{ th('holdings', 'account', 'Account · broker') }}{{ th('holdings', 'symbol', 'Symbol') }}<th>Horizon</th>{{ th('holdings', 'qty', 'Qty', True) }}{{ th('holdings', 'avg', 'Avg cost', True) }}{{ th('holdings', 'ltp', 'LTP', True) }}{{ th('holdings', 'invested', 'Invested', True) }}{{ th('holdings', 'value', 'Value', True) }}{{ th('holdings', 'pnl', 'Unrealised', True) }}{{ th('holdings', 'day', 'Day', True) }}<th>SL / TGT</th>{{ th('holdings', 'days', 'Days', True) }}<th>Source</th>{% if can_trade %}<th>Action</th>{% endif %}</tr></thead><tbody>
   {% for h in holdings %}<tr>
-   <td>{{ run.horizon | capitalize }} account</td><td><b>{{ h.symbol }}</b></td>
-   <td><span class="tag {{ 'b' if run.horizon == 'swing' else 'a' }}">{{ run.horizon | capitalize }}</span></td>
+   <td><div class="acc2">{{ h.account }}<small>{{ h.broker }}</small></div></td><td><b>{{ h.symbol }}</b></td>
+   <td><span class="tag {{ 'b' if h.horizon == 'swing' else 'a' }}">{{ h.horizon | capitalize }}</span></td>
    <td class="n">{{ h.qty }}</td><td class="n">{{ h.avg | num }}</td><td class="n">{{ h.ltp | num }}</td>
    <td class="n">{{ h.invested | inr }}</td><td class="n">{{ h.value | inr }}</td>
    <td class="n {{ 'pos' if h.pnl >= 0 else 'neg' }}">{{ h.pnl | signed_inr }} <span style="color:var(--faint)">{{ '%.1f' | format(h.pnl_pct) }}%</span></td>
    <td class="n {{ 'pos' if h.day_pct >= 0 else 'neg' }}">{{ '%+.2f' | format(h.day_pct) }}%</td>
    <td class="m" style="color:var(--muted)">{{ h.stop | num }} / {{ h.target | num }}</td><td class="n">{{ h.days }}</td>
-   <td><span class="tag g">plan</span></td></tr>
-  {% else %}<tr><td colspan="13" style="color:var(--muted)">No open positions at the end of this run.</td></tr>{% endfor %}
+   <td><span class="tag {{ 'g' if h.source == 'plan' }}">{{ h.source }}</span></td>
+   {% if can_trade %}<td><span class="sell dis" title="A stored run is being shown, so nothing can be traded (WEB-020)">Sell</span></td>{% endif %}</tr>
+  {% else %}<tr><td colspan="14" style="color:var(--muted)">{{ 'No holding matches this filter.' if holding_total else 'No open positions at the end of this run.' }}</td></tr>{% endfor %}
   </tbody></table></div>
-  <div class="foot">Showing <b style="color:var(--text)">{{ holdings | length }}</b> of {{ holding_total }} · sorted by unrealised P&amp;L ▼ · selling is disabled while a run is shown</div>
+  <div class="foot">Showing <b style="color:var(--text)">{{ holdings | length }}</b> of {{ holding_match }}{% if holding_match != holding_total %} matching ({{ holding_total }} in all){% endif %} · sorted by {{ {'pnl': 'unrealised P&L'}.get(sort, sort) }} {{ '▼' if dir == 'desc' else '▲' }} · sell actions: admin / trader only, disabled while a stored run is shown
+   {% if holdings | length < holding_match %}<a class="btn" href="{{ link('holdings', at=offset + page_size) }}">Load next {{ [page_size, holding_match - (holdings | length)] | min }} ↓</a>{% endif %}</div>
  </div>
 
  {% else %}
  <div class="r6">
-  <div class="tile"><div class="l">Orders</div><div class="v">{{ order_tiles.total | num(0) }}</div><div class="d">in this run</div></div>
+  <div class="tile"><div class="l">Orders · this run</div><div class="v">{{ order_tiles.total | num(0) }}</div><div class="d">{{ run.date_from.strftime('%d %b') }} to {{ run.date_to.strftime('%d %b') }}</div></div>
   <div class="tile"><div class="l">Filled</div><div class="v pos">{{ order_tiles.filled | num(0) }}</div><div class="d">{{ '%.1f' | format(order_tiles.fill_rate) }}% fill rate</div></div>
   <div class="tile"><div class="l">Open / pending</div><div class="v acc">{{ order_tiles.open }}</div><div class="d">at the end of the run</div></div>
-  <div class="tile"><div class="l">Rejected</div><div class="v down">{{ order_tiles.rejected }}</div><div class="d">by the risk and quota gate</div></div>
+  <div class="tile"><div class="l">Rejected</div><div class="v down">{{ order_tiles.rejected }}</div><div class="d">{{ order_tiles.rejected }} risk gate · 0 broker</div></div>
   <div class="tile"><div class="l">Cancelled</div><div class="v" style="color:var(--muted)">{{ order_tiles.cancelled }}</div><div class="d">stale entries</div></div>
   <div class="tile"><div class="l">Avg slippage</div><div class="v">{{ '%.2f' | format(order_tiles.slippage) }}%</div><div class="d">fill against order price</div></div>
  </div>
  <div class="card">
-  <div class="tw"><table><thead><tr><th class="sorted">Time<span class="s">▼</span></th><th>Order ID</th><th>Symbol</th><th>Side</th><th>Type</th><th style="text-align:right">Qty</th><th style="text-align:right">Price</th><th style="text-align:right">Avg fill</th><th>Status</th><th>Source</th><th>Note</th></tr></thead><tbody>
+  <form class="tb" method="get"><input type="hidden" name="tab" value="orders"><input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="dir" value="{{ dir }}">
+   <input class="srch" name="q" value="{{ f.q }}" placeholder="⌕ Search symbol / order ID…">
+   <span class="chip">Date <b>whole run</b></span>
+   {{ pick('account', 'Account', accounts | map('list_pair') | list) }}
+   {{ pick('side', 'Side', [('buy', 'Buy'), ('sell', 'Sell')]) }}
+   {{ pick('status', 'Status', [('filled', 'Filled'), ('open', 'Open'), ('rejected', 'Rejected'), ('cancelled', 'Cancelled')]) }}
+   {{ pick('source', 'Source', [('plan_entry', 'Plan entry'), ('trailing_stop', 'Trailing stop'), ('target', 'Target'), ('manual', 'Manual'), ('stale_cancel', 'Stale cancel'), ('max_holding', 'Max holding'), ('square_off', 'Square off')]) }}
+   <a style="margin-left:auto" class="chip" href="{{ link('orders', extra='&export=orders') }}">⇩ Export CSV</a></form>
+  <div class="tw"><table id="to"><thead><tr>{{ th('orders', 'time', 'Time') }}{{ th('orders', 'id', 'Order ID') }}<th>Account · broker</th>{{ th('orders', 'symbol', 'Symbol') }}<th>Side</th><th>Type</th>{{ th('orders', 'qty', 'Qty', True) }}{{ th('orders', 'price', 'Price', True) }}{{ th('orders', 'fill', 'Avg fill', True) }}{{ th('orders', 'status', 'Status') }}<th>Source</th><th>Note</th><th style="text-align:right">Latency</th></tr></thead><tbody>
   {% for o in orders %}<tr>
-   <td class="m">{{ o.ts | ist('%d %b %H:%M') }}</td><td class="m" style="color:var(--muted)">{{ o.order_id }}</td><td><b>{{ o.symbol }}</b></td>
+   <td class="m">{{ o.ts | ist('%d %b %H:%M') }}</td><td class="m" style="color:var(--muted)">{{ o.order_id }}</td>
+   <td><div class="acc2">{{ o.account or '—' }}<small>{{ o.broker or '' }}</small></div></td><td><b>{{ o.symbol }}</b></td>
    <td><span class="side-b {{ 'buy' if o.side == 'buy' else 'sel' }}">{{ o.side | upper }}</span></td><td class="m">{{ o.order_type | upper | replace('_', '-') }}</td>
    <td class="n">{{ o.qty }}</td><td class="n">{{ o.price | num if o.price is not none else '—' }}</td><td class="n">{{ o.fill_price | num if o.fill_price is not none else '—' }}</td>
    <td><span class="st {{ {'filled': 'f', 'rejected': 'r', 'cancelled': 'c', 'open': 'o'}[o.status] }}">{{ o.status }}</span></td>
-   <td><span class="tag">{{ o.source | replace('_', ' ') }}</span></td><td style="color:var(--muted)">{{ o.note or '' }}</td></tr>
-  {% else %}<tr><td colspan="11" style="color:var(--muted)">No orders in this run.</td></tr>{% endfor %}
+   <td><span class="tag">{{ o.source | replace('_', ' ') }}</span></td><td style="color:var(--muted)">{{ o.note or '' }}</td><td class="n" style="color:var(--faint)" title="A simulated fill has no latency">—</td></tr>
+  {% else %}<tr><td colspan="13" style="color:var(--muted)">{{ 'No order matches this filter.' if order_total else 'No orders in this run.' }}</td></tr>{% endfor %}
   </tbody></table></div>
-  <div class="foot">Showing <b style="color:var(--text)">{{ offset + 1 if orders else 0 }}–{{ offset + (orders | length) }}</b> of {{ order_total | num(0) }} · newest first
-   {% if offset + page_size < order_total %}<a class="btn" href="?tab=orders{{ q }}&offset={{ offset + page_size }}">Load next {{ [page_size, order_total - offset - page_size] | min }} ↓</a>{% endif %}
-   {% if offset > 0 %}<a class="btn" style="margin-left:8px" href="?tab=orders{{ q }}&offset={{ [0, offset - page_size] | max }}">↑ Previous</a>{% endif %}</div>
+  <div class="foot">Showing <b style="color:var(--text)">{{ offset + 1 if orders else 0 }}–{{ offset + (orders | length) }}</b> of {{ order_match | num(0) }}{% if order_match != order_total %} matching ({{ order_total | num(0) }} in all){% endif %} · {{ 'newest first' if sort == 'time' and dir == 'desc' else 'sorted by ' ~ sort ~ (' ▼' if dir == 'desc' else ' ▲') }}
+   {% if offset + page_size < order_match %}<a class="btn" href="{{ link('orders', at=offset + page_size) }}">Load next {{ [page_size, order_match - offset - page_size] | min }} ↓</a>{% endif %}
+   {% if offset > 0 %}<a class="btn" style="margin-left:8px" href="{{ link('orders', at=[0, offset - page_size] | max) }}">↑ Previous</a>{% endif %}</div>
  </div>
  {% endif %}
+ {% if tab == 'holdings' and curve | length > 1 %}
+ <script src="/static/echarts.min.js"></script>
+ <script>
+ (()=>{const d={{ curve | tojson }},c=d[d.length-1]>=d[0]?'#22c55e':'#ef4444';
+ echarts.init(document.getElementById('s1'),null,{renderer:'svg'}).setOption({animation:false,grid:{left:0,right:0,top:2,bottom:2},xAxis:{type:'category',show:false,data:d.map((_,i)=>i)},yAxis:{show:false,scale:true},
+  series:[{type:'line',data:d,symbol:'none',smooth:true,lineStyle:{color:c,width:1.6},areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:c+'44'},{offset:1,color:c+'00'}])}}]})})();
+ </script>{% endif %}
 {% endif %}
 {% endblock %}

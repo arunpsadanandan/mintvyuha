@@ -3,6 +3,8 @@
 Every page works the same way: find the signed-in user from the session cookie (system connection),
 then read that user's data inside user_session, where the database itself enforces what they may see.
 """
+import csv
+import io
 import json
 from datetime import datetime
 from pathlib import Path
@@ -10,7 +12,7 @@ from urllib.parse import quote_plus
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -22,10 +24,12 @@ from mintvyuha.config import LLM
 from mintvyuha.data.db import connect, user_session
 from mintvyuha.tools import readers
 from mintvyuha.tools.base import ToolContext
-from mintvyuha.web import auth, queries
+from mintvyuha.web import auth, dash, queries
 
 HERE = Path(__file__).parent
 COOKIE = "mv_session"
+TAB_COOKIE = "mv_portfolio_tab"
+VIEW_COOKIE = "mv_view"          # the run whose data the pages show (WEB-019)
 IST = ZoneInfo("Asia/Kolkata")
 PAGES = ("dashboard", "planners", "portfolio", "aideck", "settings")
 CAN_TRADE = ("admin", "trader")
@@ -50,6 +54,7 @@ def indian(number: float, decimals: int = 0) -> str:
 templates.env.filters["inr"] = lambda n: ("-" if n < 0 else "") + "₹" + indian(abs(n))
 templates.env.filters["signed_inr"] = lambda n: ("+" if n >= 0 else "−") + "₹" + indian(abs(n))
 templates.env.filters["num"] = lambda n, d=2: indian(n, d)
+templates.env.filters["list_pair"] = lambda value: (value, value)                    # an option whose text is its value
 templates.env.filters["pretty"] = lambda value: json.dumps(value, indent=1, default=str)
 templates.env.filters["ist"] = lambda t, fmt: t.astimezone(IST).strftime(fmt)   # times are shown in IST
 
@@ -63,9 +68,18 @@ def page(request: Request, user: dict, name: str, template: str, **context) -> H
     now = datetime.now(IST)
     with user_session(user["user_id"]) as c:               # the badge beside AI Deck in the sidebar (WEB-003)
         waiting = queries.waiting_proposals(c)
+        context.setdefault("runs", queries.runs(c))        # the run picker in the top bar
+    context.setdefault("run", viewed(request, context["runs"]))
     return templates.TemplateResponse(request, template, {
-        "user": user, "active": name, "can_trade": user["role"] in CAN_TRADE, "waiting": waiting,
+        "user": user, "active": name, "can_trade": user["role"] in CAN_TRADE, "waiting": waiting, "path": request.url.path,
         "clock": now.strftime("%a %d %b · %H:%M IST"), **context})
+
+
+def viewed(request: Request, runs: list[dict], asked: int | None = None) -> dict | None:
+    """The run the pages show: the one asked for, else the one picked in the top bar, else the newest."""
+    picked = request.cookies.get(VIEW_COOKIE, "")
+    wanted = asked if asked is not None else int(picked) if picked.isdigit() else None
+    return next((r for r in runs if r["run_id"] == wanted), runs[0] if runs else None)
 
 
 # ------------------------------------------------------------------ sign-in
@@ -82,7 +96,7 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
         return templates.TemplateResponse(request, "login.html",
                                           {"error": "Sign-in refused. Check the username and password."},
                                           status_code=401)
-    response = RedirectResponse("/portfolio", status_code=303)
+    response = RedirectResponse("/dashboard", status_code=303)
     response.set_cookie(COOKIE, token, httponly=True, samesite="strict", max_age=auth.SESSION_HOURS * 3600)
     return response
 
@@ -99,29 +113,94 @@ def logout(request: Request):
 # ------------------------------------------------------------------ pages
 @app.get("/")
 def home():
-    return RedirectResponse("/portfolio", status_code=303)
+    return RedirectResponse("/dashboard", status_code=303)
 
 
-@app.get("/portfolio", response_class=HTMLResponse)
-def portfolio(request: Request, tab: str = "holdings", run: int | None = None, offset: int = 0):
+@app.get("/view")
+def choose_run(request: Request, run: int, back: str = "/dashboard"):
+    """The top-bar picker: remember which run the pages show. The pages check that the run is the user's own."""
+    response = RedirectResponse(back if back.startswith("/") and not back.startswith("//") else "/dashboard", status_code=303)
+    response.set_cookie(VIEW_COOKIE, str(run), httponly=True, samesite="lax", max_age=30 * 24 * 3600)
+    return response
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+def dashboard(request: Request, day: str | None = None):
     user = signed_in(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
-    tab = tab if tab in ("holdings", "orders") else "holdings"
     with user_session(user["user_id"]) as c:
         all_runs = queries.runs(c)
-        chosen = next((r for r in all_runs if r["run_id"] == run), all_runs[0] if all_runs else None)
+        chosen = viewed(request, all_runs)
+        days = dash.job_days(c)
+        try:
+            job_day = datetime.strptime(day, "%Y-%m-%d").date() if day else (days[0] if days else datetime.now(IST).date())
+        except ValueError:
+            job_day = days[0] if days else datetime.now(IST).date()
+        context = {"runs": all_runs, "run": chosen, "heat": dash.completion(c), "jobs": dash.jobs(c, job_day),
+                   "job_day": job_day, "job_days": days}
+        if chosen is not None:
+            context["o"] = dash.overview(c, chosen, all_runs)
+            context["accounts"] = dash.accounts(c, context["o"]["run"])
+    return page(request, user, "dashboard", "dashboard.html", **context)
+
+
+@app.get("/portfolio", response_class=HTMLResponse)
+def portfolio(request: Request, tab: str | None = None, run: int | None = None, offset: int = 0, q: str = "", account: str = "",
+              broker: str = "", horizon: str = "", pnl: str = "", source: str = "", side: str = "", status: str = "",
+              sort: str = "", dir: str = "desc", export: str = ""):
+    user = signed_in(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    tab = tab if tab in ("holdings", "orders") else request.cookies.get(TAB_COOKIE, "holdings")     # last tab used (PRT-001)
+    tab = tab if tab in ("holdings", "orders") else "holdings"
+    offset = max(0, offset)
+    with user_session(user["user_id"]) as c:
+        all_runs = queries.runs(c)
+        chosen = viewed(request, all_runs, run)
         if chosen is None:
             return page(request, user, "portfolio", "portfolio.html", runs=[], run=None, tab=tab)
-        rows = queries.holdings(c, chosen)
-        order_rows, order_total = queries.orders(c, chosen, max(0, offset))
+        every = queries.holdings(c, chosen)
+        rows = queries.filter_holdings(every, q, account, broker, horizon, pnl, source, sort or "pnl", dir)
+        order_filters = {"q": q, "side": side, "status": status, "source": source, "account": account}
+        if export == "holdings":
+            return csv_file(f"holdings_run_{chosen['run_id']}.csv",
+                            ("account", "broker", "symbol", "horizon", "qty", "avg", "ltp", "invested", "value", "pnl", "pnl_pct",
+                             "day_pct", "stop", "target", "days", "source"), rows)
+        if export == "orders":
+            everything, _ = queries.orders(c, chosen, 0, **order_filters, sort=sort or "time", direction=dir, limit=None)
+            return csv_file(f"orders_run_{chosen['run_id']}.csv",
+                            ("ts", "order_id", "account", "broker", "symbol", "side", "order_type", "qty", "price", "fill_price",
+                             "status", "source", "note"), everything)
+        order_rows, order_total = queries.orders(c, chosen, offset, **order_filters, sort=sort or "time", direction=dir)
+        shown = offset + queries.PAGE if tab == "holdings" else queries.PAGE
         context = {
             "runs": all_runs, "run": chosen, "tab": tab,
-            "holdings": rows[:queries.PAGE], "holding_total": len(rows), "tiles": queries.holding_tiles(rows, chosen),
-            "orders": order_rows, "order_total": order_total, "order_tiles": queries.order_tiles(c, chosen),
-            "offset": max(0, offset), "page_size": queries.PAGE,
+            "holdings": rows[:shown], "holding_total": len(every), "holding_match": len(rows),
+            "tiles": queries.holding_tiles(every, chosen), "curve": queries.value_curve(c, chosen),
+            "orders": order_rows, "order_total": c.execute("SELECT count(*) FROM usr.orders WHERE run_id = %s",
+                                                           (chosen["run_id"],)).fetchone()[0],
+            "order_match": order_total, "order_tiles": queries.order_tiles(c, chosen),
+            "offset": offset, "page_size": queries.PAGE, "sort": sort or ("pnl" if tab == "holdings" else "time"), "dir": dir,
+            "f": {"q": q, "account": account, "broker": broker, "horizon": horizon, "pnl": pnl, "source": source,
+                  "side": side, "status": status},
+            "accounts": sorted({h["account"] for h in every} | {o["account"] for o in order_rows if o["account"]}),
+            "brokers": sorted({h["broker"] for h in every}),
         }
-    return page(request, user, "portfolio", "portfolio.html", **context)
+    response = page(request, user, "portfolio", "portfolio.html", **context)
+    response.set_cookie(TAB_COOKIE, tab, httponly=True, samesite="lax", max_age=365 * 24 * 3600)
+    return response
+
+
+def csv_file(name: str, columns: tuple, rows: list[dict]) -> Response:
+    """Export CSV (PRT-003, PRT-021): the filtered rows, all of them, not only the page on screen."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(columns)
+    for row in rows:
+        writer.writerow([round(row[k], 4) if isinstance(row[k], float) else row[k] for k in columns])
+    return Response(buffer.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @app.get("/aideck", response_class=HTMLResponse)

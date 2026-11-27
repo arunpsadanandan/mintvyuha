@@ -495,3 +495,28 @@ def test_a_reviewer_cannot_decide_and_a_held_review_explains_itself(world, small
     page = signed_in_client(NAMES[0], "trader").get(f"/aideck?id={held['agent_run_id']}").text
     assert "<b>Hold.</b>" in page and "could not explain" in page and "not reached" in page
     assert "This review ended before Metis built a tree." in page
+
+
+def test_the_dashboard_and_portfolio_show_the_owners_run(world):
+    """DSH-001, DSH-002, DSH-007, PRT-003, PRT-005, WEB-019: figures come from the stored run; filters, sort and export work."""
+    client = signed_in_client(NAMES[0], "trader")
+    home = client.get("/dashboard")
+    assert home.status_code == 200
+    for words in ("Total P&amp;L", "Swing P&amp;L", "Account balance · all linked", "Win rate", "AI interventions · 30 d",
+                  "Job batch pipeline", "Linked accounts · balance &amp; quota", f"run {world.run} · swing"):
+        assert words in home.text, words
+    picked = client.get(f"/view?run={world.run}&back=/portfolio")
+    assert picked.status_code == 303 and picked.headers["location"] == "/portfolio"
+    assert client.get("/view?run=1&back=//elsewhere.example").headers["location"] == "/dashboard"     # only our own pages
+
+    orders = client.get("/portfolio?tab=orders&side=sell&sort=qty&dir=asc")
+    assert orders.status_code == 200 and "Account · broker" in orders.text and ">BUY<" not in orders.text
+    assert client.get("/portfolio").text.count("Order history") == 1 and "tab=orders" in client.get("/portfolio").text
+    sheet = client.get("/portfolio?tab=orders&export=orders&side=sell")
+    assert sheet.headers["content-type"].startswith("text/csv")
+    lines = sheet.text.strip().splitlines()
+    assert lines[0].startswith("ts,order_id,account,broker,symbol,side") and all(",sell," in line for line in lines[1:])
+    nothing = client.get("/portfolio?tab=holdings&q=NO_SUCH_SYMBOL")
+    assert nothing.status_code == 200 and ("No holding matches" in nothing.text or "No open positions" in nothing.text)
+    other = signed_in_client(NAMES[1], "trader").get("/dashboard")
+    assert "No run is stored for this user yet" in other.text                                           # isolation

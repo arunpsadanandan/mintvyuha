@@ -19,7 +19,9 @@
 </aside>
 <div class="main">
  <div class="bar"><h1>{% block heading %}{% endblock %}</h1><span class="sub">{% block sub %}{% endblock %}</span>
-  <div class="r"><span class="pill" style="font-family:var(--mono)">{{ clock }}</span>{% block pills %}{% endblock %}</div></div>
+  <div class="r"><span class="pill" style="font-family:var(--mono)">{{ clock }}</span>{% block pills %}{% if run %}<form class="pill viewpick" method="get" action="/view"><span class="dot amber"></span>REPLAY ·
+    <input type="hidden" name="back" value="{{ path }}"><select name="run" onchange="this.form.submit()" title="The run whose data the pages show">{% for r in runs %}
+     <option value="{{ r.run_id }}" {{ 'selected' if r.run_id == run.run_id }}>run {{ r.run_id }} · {{ r.horizon }} · {{ r.date_from.strftime('%d %b') }} to {{ r.date_to.strftime('%d %b') }}</option>{% endfor %}</select></form>{% endif %}{% endblock %}</div></div>
  <div class="body">{% block body %}{% endblock %}</div>
 </div>
 </body></html>

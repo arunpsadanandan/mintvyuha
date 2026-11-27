@@ -40,7 +40,7 @@ def test_pages_need_a_sign_in():
     client = TestClient(app, follow_redirects=False)
     for path in ("/portfolio", "/dashboard", "/"):
         response = client.get(path)
-        assert response.status_code == 303 and response.headers["location"] in ("/login", "/portfolio")
+        assert response.status_code == 303 and response.headers["location"] in ("/login", "/dashboard")
     assert client.get("/portfolio").headers["location"] == "/login"
 
 
@@ -56,7 +56,9 @@ def test_wrong_password_is_refused_with_one_message():
 def test_sign_in_shows_the_users_own_portfolio_and_sign_out_ends_it():
     client = TestClient(app, follow_redirects=False)
     ok = client.post("/login", data={"username": NAME, "password": PASSWORD})
-    assert ok.status_code == 303 and ok.headers["location"] == "/portfolio"
+    assert ok.status_code == 303 and ok.headers["location"] == "/dashboard"
+    home = client.get("/dashboard")
+    assert home.status_code == 200 and "No run is stored for this user yet" in home.text and "Data completion" in home.text
     page = client.get("/portfolio")
     assert page.status_code == 200 and "Portfolio" in page.text
     assert "Nothing to show yet" in page.text              # this user has no runs; nobody else's are shown

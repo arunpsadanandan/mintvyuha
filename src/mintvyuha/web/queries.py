@@ -14,10 +14,12 @@ def runs(c) -> list[dict]:
 def holdings(c, run: dict) -> list[dict]:
     """Positions still open at the end of the run, priced at the last daily close on or before its last session."""
     rows = c.execute(
-        "SELECT symbol, direction, qty, entry_price::float8, stop::float8, target::float8, sessions_held "
-        "FROM usr.positions WHERE run_id = %s AND status = 'open' ORDER BY symbol", (run["run_id"],)).fetchall()
+        "SELECT p.symbol, p.direction, p.qty, p.entry_price::float8, p.stop::float8, p.target::float8, p.sessions_held, "
+        "ap.label, ap.broker, p.position_id "
+        "FROM usr.positions p JOIN usr.accounts a USING (account_id) JOIN usr.account_pairs ap USING (pair_id) "
+        "WHERE p.run_id = %s AND p.status = 'open' ORDER BY p.symbol", (run["run_id"],)).fetchall()
     out = []
-    for symbol, direction, qty, entry, stop, target, days in rows:
+    for symbol, direction, qty, entry, stop, target, days, account, broker, position_id in rows:
         closes = c.execute(
             "SELECT close::float8 FROM market.bars_1d WHERE symbol = %s "
             "AND (ts AT TIME ZONE 'Asia/Kolkata')::date <= %s ORDER BY ts DESC LIMIT 2",
@@ -30,29 +32,84 @@ def holdings(c, run: dict) -> list[dict]:
             "pnl": sign * (ltp - entry) * qty, "pnl_pct": sign * (ltp / entry - 1) * 100,
             "day_pct": (ltp / previous - 1) * 100 if previous else 0.0, "day": sign * (ltp - previous) * qty,
             "stop": stop, "target": target, "days": days, "at_risk": max(0.0, sign * (ltp - stop) * qty),
+            "account": account, "broker": broker, "horizon": run["horizon"], "source": "plan", "position_id": position_id,
+            "near_stop": abs(ltp - stop) <= 0.01 * ltp,
         })
     out.sort(key=lambda h: h["pnl"], reverse=True)          # default sort: unrealised P&L, highest first
     return out
 
 
+HOLDING_SORTS = {"symbol": "symbol", "qty": "qty", "avg": "avg", "ltp": "ltp", "invested": "invested", "value": "value",
+                 "pnl": "pnl", "day": "day_pct", "days": "days", "account": "account"}
+
+
+def filter_holdings(rows: list[dict], q: str = "", account: str = "", broker: str = "", horizon: str = "", pnl: str = "",
+                    source: str = "", sort: str = "pnl", direction: str = "desc") -> list[dict]:
+    """The filters and sort of the holdings table (PRT-003, PRT-005, WEB-013)."""
+    keep = [h for h in rows
+            if (not q or q.upper() in h["symbol"].upper()) and (not account or h["account"] == account)
+            and (not broker or h["broker"] == broker) and (not horizon or h["horizon"] == horizon)
+            and (not source or h["source"] == source)
+            and (not pnl or (pnl == "profit") == (h["pnl"] >= 0))]
+    keep.sort(key=lambda h: h[HOLDING_SORTS.get(sort, "pnl")], reverse=direction != "asc")
+    return keep
+
+
 def holding_tiles(rows: list[dict], run: dict) -> dict[str, Any]:
     value = sum(h["value"] for h in rows)
     equity = float(run["summary"].get("final_equity", 0))
+    invested = sum(h["invested"] for h in rows)
     return {
+        "pnl_pct": 100 * sum(h["pnl"] for h in rows) / invested if invested else 0.0,
+        "day_pct": 100 * sum(h["day"] for h in rows) / (value - sum(h["day"] for h in rows)) if value else 0.0,
+        "risk_pct": 100 * sum(h["at_risk"] for h in rows) / value if value else 0.0,
+        "near_stop": sum(1 for h in rows if h["near_stop"]), "accounts": len({h["account"] for h in rows}),
         "invested": sum(h["invested"] for h in rows), "value": value, "pnl": sum(h["pnl"] for h in rows),
         "day": sum(h["day"] for h in rows), "cash": equity - value, "at_risk": sum(h["at_risk"] for h in rows),
         "up": sum(1 for h in rows if h["pnl"] >= 0), "down": sum(1 for h in rows if h["pnl"] < 0),
     }
 
 
-def orders(c, run: dict, offset: int = 0) -> tuple[list[dict], int]:
-    total = c.execute("SELECT count(*) FROM usr.orders WHERE run_id = %s", (run["run_id"],)).fetchone()[0]
+ORDER_SORTS = {"time": "o.ts", "symbol": "o.symbol", "qty": "o.qty", "price": "o.price", "fill": "o.fill_price",
+               "status": "o.status", "id": "o.order_id"}
+
+
+def orders(c, run: dict, offset: int = 0, q: str = "", side: str = "", status: str = "", source: str = "", account: str = "",
+           sort: str = "time", direction: str = "desc", limit: int | None = PAGE) -> tuple[list[dict], int]:
+    """One page of a run's orders with the filters of PRT-021. Sort columns come from a fixed list, never from the request."""
+    where, args = ["o.run_id = %s"], [run["run_id"]]
+    if q:
+        where.append("(o.symbol ILIKE %s OR o.order_id::text = %s)")
+        args += [f"%{q}%", q]
+    for column, value in (("o.side", side), ("o.status", status), ("o.source", source), ("ap.label", account)):
+        if value:
+            where.append(f"{column} = %s")
+            args.append(value)
+    joins = ("FROM usr.orders o LEFT JOIN usr.positions p USING (position_id) "
+             "LEFT JOIN usr.runs r ON r.run_id = o.run_id LEFT JOIN usr.accounts a ON a.account_id = COALESCE(p.account_id, r.account_id) "
+             "LEFT JOIN usr.account_pairs ap USING (pair_id) WHERE " + " AND ".join(where))
+    total = c.execute("SELECT count(*) " + joins, args).fetchone()[0]
+    order = f"{ORDER_SORTS.get(sort, 'o.ts')} {'ASC' if direction == 'asc' else 'DESC'} NULLS LAST, o.order_id DESC"
     rows = c.execute(
-        "SELECT order_id, ts, symbol, side, order_type, qty, price::float8, fill_price::float8, status, source, note "
-        "FROM usr.orders WHERE run_id = %s ORDER BY ts DESC, order_id DESC LIMIT %s OFFSET %s",
-        (run["run_id"], PAGE, offset)).fetchall()
-    keys = ("order_id", "ts", "symbol", "side", "order_type", "qty", "price", "fill_price", "status", "source", "note")
+        "SELECT o.order_id, o.ts, o.symbol, o.side, o.order_type, o.qty, o.price::float8, o.fill_price::float8, o.status, o.source, "
+        "o.note, ap.label, ap.broker " + joins + f" ORDER BY {order}" + (" LIMIT %s OFFSET %s" if limit else ""),
+        args + ([limit, offset] if limit else [])).fetchall()
+    keys = ("order_id", "ts", "symbol", "side", "order_type", "qty", "price", "fill_price", "status", "source", "note",
+            "account", "broker")
     return [dict(zip(keys, r)) for r in rows], total
+
+
+def value_curve(c, run: dict) -> list[float]:
+    """Account value at the end of each session with a closed trade: starting capital plus realised results so far."""
+    rows = c.execute(
+        "SELECT sum(pnl)::float8 FROM usr.positions WHERE run_id = %s AND status = 'closed' "
+        "GROUP BY (exit_ts AT TIME ZONE 'Asia/Kolkata')::date ORDER BY (exit_ts AT TIME ZONE 'Asia/Kolkata')::date",
+        (run["run_id"],)).fetchall()
+    total, out = 0.0, []
+    for (pnl,) in rows:
+        total += pnl
+        out.append(round(total, 2))
+    return out
 
 
 def order_tiles(c, run: dict) -> dict[str, Any]:

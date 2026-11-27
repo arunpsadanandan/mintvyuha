@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block heading %}Dashboard{% endblock %}
+{% block sub %}bird's-eye view of the system{% endblock %}
+{% macro pnl_tile(label, f, spark) %}
+ <div class="tile"><div class="l">{{ label }}</div>
+  {% if f %}<div class="v {{ 'up' if f.total >= 0 else 'down' }}">{{ f.total | signed_inr }}</div>
+   <div class="d">last session {{ f.last_day | signed_inr }} · {{ f.closed }} trades · {{ f.open }} open{% if f.run_id != run.run_id %} · run {{ f.run_id }}{% endif %}</div><div class="spark" id="{{ spark }}"></div>
+  {% else %}<div class="v" style="color:var(--faint)">—</div><div class="d">no {{ label.split(' ')[0] | lower }} run stored</div>{% endif %}</div>
+{% endmacro %}
+{% block body %}
+<div class="dash">
+{% if not run %}
+ <div class="card" style="margin-bottom:12px"><div class="cb" style="color:var(--muted)">No run is stored for this user yet, so there are no trading figures to show. Run a backtest and it will appear here.</div></div>
+{% else %}
+ <div class="r4">
+  <div class="tile"><div class="l">Total P&amp;L</div><div class="v {{ 'up' if o.run.total >= 0 else 'down' }}">{{ o.run.total | signed_inr }}</div>
+   <div class="d">{{ '%+.2f' | format(o.run.pct) }}% · since {{ o.run.date_from.strftime('%-d %b') }} · realised {{ o.run.realised | signed_inr }} · open {{ o.run.unrealised | signed_inr }}</div><div class="spark" id="sp1"></div></div>
+  {{ pnl_tile('Intraday P&L', o.intraday, 'sp2') }}
+  {{ pnl_tile('Swing P&L', o.swing, 'sp3') }}
+  <div class="tile"><div class="l">Account balance · all linked</div><div class="v">{{ o.balance.equity | inr }}</div>
+   <div class="d">allocated {{ o.balance.allocated | inr }} · in use {{ o.balance.in_use | inr }} · cash {{ o.balance.cash | inr }}</div><div class="spark" id="sp4"></div></div>
+ </div>
+ <div class="r4">
+  <div class="tile"><div class="l">Strategies</div><div class="split">
+   <div><b class="up">{{ o.strategies.active | length }}</b><span>active{% if o.strategies.active %} · {{ o.strategies.active | join(', ') }}{% endif %}</span></div>
+   <div><b style="color:var(--faint)">{{ o.strategies.inactive | length }}</b><span>inactive{% if o.strategies.inactive %} · {{ o.strategies.inactive | join(', ') }}{% endif %}</span></div></div></div>
+  <div class="tile"><div class="l">Trades</div><div class="split"><div><b class="acc">{{ o.run.open }}</b><span>open</span></div><div><b>{{ o.run.closed }}</b><span>completed</span></div><div><b>{{ o.run.open + o.run.closed }}</b><span>total</span></div></div>
+   <div class="d" style="margin-top:4px">plans: {% for k, v in o.run.plans.items() %}{{ v }} {{ k | replace('_', ' ') }}{{ ' · ' if not loop.last }}{% else %}none{% endfor %}</div></div>
+  <div class="tile" style="display:flex;gap:10px;align-items:center"><div style="flex:1"><div class="l">Win rate</div><div class="v">{{ '%.1f' | format(o.run.win_rate) ~ '%' if o.run.win_rate is not none else '—' }}</div>
+   <div class="d">{% for name in ('swing', 'intraday') %}{% if o[name] and o[name].win_rate is not none %}{{ name }} {{ '%.0f' | format(o[name].win_rate) }}%{% else %}{{ name }} —{% endif %}{{ ' · ' if not loop.last }}{% endfor %}</div></div><div id="wr" style="width:92px;height:72px"></div></div>
+  <div class="tile"><div class="l">AI interventions · 30 d</div><div class="split"><div><b class="amb">{{ o.ai.proposed }}</b><span>proposed</span></div><div><b class="up">{{ o.ai.approved }}</b><span>approved</span></div><div><b>{{ o.ai.held }}</b><span>hold / rejected</span></div></div>
+   <div class="d" style="margin-top:4px">{{ o.ai.waiting }} waiting for your decision</div></div>
+ </div>
+{% endif %}
+ <div class="g2">
+  <div class="card"><div class="ch"><h3>Data completion</h3><span class="meta">% of expected bars · last {{ heat.days | length }} sessions · <span class="amb">■</span> &lt; 98% &nbsp;<span class="down">■</span> &lt; 95%</span></div>
+   {% if heat.days %}<div id="hm" style="height:226px"></div>{% else %}<div class="cb" style="color:var(--muted)">No market data is loaded.</div>{% endif %}</div>
+  <div class="card"><div class="ch"><h3>Live market data · provider health</h3><span class="meta">composite of lag, tick rate, reconnects</span></div>
+   <div class="cb" style="height:176px;display:grid;place-items:center;text-align:center;color:var(--muted)"><div><div style="font:600 13px var(--mono);color:var(--faint)">not measured</div>
+    <div style="margin-top:6px;font-size:12px">No live data provider is connected. Market data was loaded from files,<br>so there is no lag, tick rate or reconnect count to show.</div></div></div>
+   <div class="prio">Priority <span class="tag">no live provider</span>{% if user.role == 'admin' %}<span style="margin-left:auto;opacity:.5" class="btn" title="Needs at least two live providers">⇅ Rebalance</span>{% endif %}</div></div>
+ </div>
+ <div class="g2" style="margin-bottom:0;grid-template-columns:1.45fr 1fr">
+  <div class="card"><div class="ch"><h3>Job batch pipeline</h3>
+    <form method="get" style="display:inline"><select class="tag daypick" name="day" onchange="this.form.submit()">{% if job_day not in job_days %}<option selected>{{ job_day.strftime('%d %b %Y') }}</option>{% endif %}{% for d in job_days %}<option value="{{ d }}" {{ 'selected' if d == job_day }}>{{ d.strftime('%d %b %Y') }}</option>{% endfor %}</select></form>
+    <span class="meta"><span class="up">✓</span> done &nbsp;<span class="acc">●</span> running &nbsp;<span class="amb">!</span> warning &nbsp;○ no record</span></div>
+   <div class="pipe">
+    <div class="col"><h4>Daily · pre-open</h4>
+     {% for name in ('Calendar', 'Token', 'Quota', 'Live monitor') %}<div class="job wait" title="This job is not scheduled in this build">{{ name }}</div>{% endfor %}</div>
+    <div class="col"><h4>EOD · intraday &amp; swing</h4>
+     <div class="lane">
+      {% for j in jobs.data %}<div class="job {{ '' if j.state == 'done' else j.state }}" title="{{ j.note }}">{{ j.label }}{% if j.at %}<span class="t">{{ j.at | ist('%H:%M') }}</span>{% endif %}</div>{% endfor %}
+      <div class="gate" {% if not jobs.gate_ok %}style="opacity:.55"{% endif %}>DATA-QUALITY GATE · ≥ 98% → continue</div>
+      {% for j in jobs.plans %}<div class="job {{ '' if j.state == 'done' else j.state }}" style="grid-column:span 2" title="{{ j.note }}">{{ j.label }}{% if j.at %}<span class="t">{{ j.at | ist('%H:%M') }}</span>{% endif %}</div>{% endfor %}
+      <div class="arrow" style="grid-column:1/-1">↓</div>
+      <div class="job {{ '' if jobs.agents.state == 'done' else jobs.agents.state }}" style="grid-column:1/-1" title="{{ jobs.agents.note }}">{{ jobs.agents.label }}{% if jobs.agents.at %}<span class="t">{{ jobs.agents.at | ist('%H:%M') }}</span>{% endif %}</div></div></div>
+    <div class="col"><h4>Housekeeping</h4>
+     {% for name in ('DB backup', 'Compress', 'Retention', 'Archive', 'Re-index') %}<div class="job wait" title="This job is not scheduled in this build">{{ name }}</div>{% endfor %}</div>
+   </div>
+   <div class="gates">Shown from stored records of {{ job_day.strftime('%d %b %Y') }}: data loads, runs and agent reviews. Pre-open and housekeeping jobs are not scheduled in this build.</div></div>
+  <div class="card"><div class="ch"><h3>Linked accounts · balance &amp; quota</h3><span class="meta">₹ lakh · paper mirrors of linked accounts</span></div>
+   {% if accounts %}<div id="qb" style="height:262px"></div>{% else %}<div class="cb" style="color:var(--muted)">No account is linked yet.</div>{% endif %}</div>
+ </div>
+</div>
+<script src="/static/echarts.min.js"></script>
+<script>
+const UP='#22c55e',DN='#ef4444',AC='#3b82f6',MU='#8b98a5';
+const D={{ {'total': o.run.curve if o else [], 'intraday': o.intraday.curve if o and o.intraday else [], 'swing': o.swing.curve if o and o.swing else [],
+           'balance': o.balance.curve if o else [], 'win': o.run.win_rate if o else none, 'heat': heat,
+           'accounts': accounts or []} | tojson }};
+const E=id=>{const e=document.getElementById(id);return e?echarts.init(e,null,{renderer:'svg'}):null};
+[['sp1',D.total,null],['sp2',D.intraday,null],['sp3',D.swing,null],['sp4',D.balance,AC]].forEach(([id,d,c])=>{const ch=E(id);if(!ch||d.length<2)return;c=c||(d[d.length-1]>=0?UP:DN);
+ ch.setOption({animation:false,grid:{left:0,right:0,top:2,bottom:2},xAxis:{type:'category',show:false,data:d.map((_,i)=>i)},yAxis:{show:false,scale:true},
+ series:[{type:'line',data:d,symbol:'none',smooth:true,lineStyle:{color:c,width:1.6},areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:c+'44'},{offset:1,color:c+'00'}])}}]})});
+if(D.win!==null&&E('wr'))E('wr').setOption({animation:false,series:[{type:'gauge',startAngle:210,endAngle:-30,radius:'98%',center:['50%','58%'],min:0,max:100,
+ progress:{show:true,width:8,itemStyle:{color:UP}},axisLine:{lineStyle:{width:8,color:[[1,'#1f2630']]}},pointer:{show:false},axisTick:{show:false},splitLine:{show:false},axisLabel:{show:false},detail:{show:false},data:[{value:D.win}]}]});
+// data completion: muted cells, colour only for problems
+if(E('hm')){const hd=D.heat.cells.map(([x,y,v,note])=>{const st=v===null?{c:'#11151a',b:'#1a2028',t:'#5c6773'}:v>=98?{c:'#141a21',b:'#1c232c',t:'#86c9a3'}:v>=95?{c:'#231b0b',b:'#4a3a12',t:'#fbbf24'}:{c:'#2a1212',b:'#5a2323',t:'#fca5a5'};
+  return {value:[x,y,v===null?0:v],raw:v,note,itemStyle:{color:st.c,borderColor:st.b,borderWidth:1,borderRadius:4},label:{color:st.t}}});
+ E('hm').setOption({animation:false,grid:{left:44,right:16,top:8,bottom:26},
+ tooltip:{backgroundColor:'#161b22',borderColor:'#2d3742',textStyle:{color:'#e6edf3',fontSize:11.5},formatter:p=>D.heat.rows[p.value[1]]+' · '+D.heat.days[p.value[0]]+'<br>'+p.data.note},
+ xAxis:{type:'category',data:D.heat.days,axisLabel:{color:MU,fontSize:10.5},axisLine:{show:false},axisTick:{show:false}},
+ yAxis:{type:'category',data:D.heat.rows,axisLabel:{color:'#c9d4de',fontSize:11,fontFamily:'JetBrains Mono, DejaVu Sans Mono'},axisLine:{show:false},axisTick:{show:false}},
+ series:[{type:'heatmap',data:hd,label:{show:true,fontSize:10,fontFamily:'JetBrains Mono, DejaVu Sans Mono',formatter:p=>{const v=p.data.raw;return v===null?'no data':v>=99.95?'100':v.toFixed(1)}}}]})}
+// linked accounts
+if(E('qb')){const L=v=>+(v/1e5).toFixed(2),a=D.accounts;
+ E('qb').setOption({animation:false,grid:{left:138,right:62,top:26,bottom:22},
+ legend:{top:0,right:8,textStyle:{color:MU,fontSize:11},itemWidth:9,itemHeight:9,data:['Balance','Allocated','Used']},
+ xAxis:{type:'value',axisLabel:{color:'#5c6773',fontSize:10},splitLine:{lineStyle:{color:'#161b22'}}},
+ yAxis:{type:'category',inverse:true,data:a.map(x=>x.label+' · '+x.horizon),axisLabel:{color:'#c9d4de',fontSize:11},axisLine:{show:false},axisTick:{show:false}},
+ series:[{name:'Balance',type:'bar',data:a.map(x=>L(x.balance)),barGap:'-100%',barWidth:14,itemStyle:{color:'#1a2129',borderColor:'#2d3742',borderWidth:1,borderRadius:3},
+   label:{show:true,position:'right',color:'#8b98a5',fontFamily:'JetBrains Mono, DejaVu Sans Mono',fontSize:10.5,formatter:p=>'₹'+p.value+'L'}},
+  {name:'Allocated',type:'bar',data:a.map(x=>L(x.allocated)),barGap:'-100%',barWidth:14,itemStyle:{color:'rgba(59,130,246,.28)',borderRadius:3}},
+  {name:'Used',type:'bar',data:a.map(x=>L(x.used)),barGap:'-100%',barWidth:14,itemStyle:{color:'#2f7a52',borderRadius:3}}]})}
+</script>
+{% endblock %}
