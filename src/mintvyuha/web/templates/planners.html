@@ -51,8 +51,8 @@
   </div></div>
   <div class="rc"><div class="rh">Dry run · last session<span class="m">{{ dry.session if dry else '' }}</span></div><div class="rb">
    {% if dry %}<div class="fun">{% for st in dry.steps %}<div class="fu">{{ st.label }}<div class="bar2"><i class="{{ 'last' if loop.last }}" style="width:{{ st.width }}%"></i></div><b>{{ st.count | num(0) }}</b></div>{% endfor %}</div>
-   <div class="fsum"><div><b>{{ dry.plans }}</b>Plans</div><div><b>₹{{ '%.1f' | format(dry.capital / 100000) }} L</b>Capital used</div><div><b>₹{{ '%.2f' | format(dry.risk / 100000) }} L</b>Risk if all SL</div><div><b>{{ '1 : %.1f' | format(dry.reward) if dry.reward else '—' }}</b>Avg R:R</div></div>
-   <div class="hp" style="margin-top:8px">From run {{ dry.run_id }}, with the values that run used. It does not re-plan with unsaved edits.</div>
+   <div class="fsum"><div><b>{{ dry.plans }}</b>Plans</div><div><b>₹{{ '%.1f' | format(dry.capital / 100000) }} L</b>Capital if all filled</div><div><b>₹{{ '%.2f' | format(dry.risk / 100000) }} L</b>Risk if all SL</div><div><b>{{ '1 : %.1f' | format(dry.reward) if dry.reward else '—' }}</b>Avg R:R</div></div>
+   <div class="hp" style="margin-top:8px">From run {{ dry.run_id }}, with the values that run used. Every plan of the session is counted; the planner then takes only as many as the entry and position limits allow.</div>
    {% else %}<div class="hp" style="font-size:12px;color:var(--faint)">The run picked in the top bar is not a {{ h.horizon }} run, so there is no planning funnel to show.</div>{% endif %}
   </div></div>
   <div class="rc"><div class="rh">Version history<span class="m">{{ h.versions | length if h.version.no else 0 }}</span></div><div class="rb vh">

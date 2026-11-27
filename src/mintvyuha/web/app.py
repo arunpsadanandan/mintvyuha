@@ -24,7 +24,7 @@ from mintvyuha.config import LLM
 from mintvyuha.data.db import connect, user_session
 from mintvyuha.tools import readers
 from mintvyuha.tools.base import ToolContext
-from mintvyuha.web import auth, dash, planner, queries
+from mintvyuha.web import auth, dash, planner, queries, settings_page
 
 HERE = Path(__file__).parent
 COOKIE = "mv_session"
@@ -354,6 +354,81 @@ def planners_export(request: Request, key: str):
                       indent=1, default=str)
     return Response(body, media_type="application/json",
                     headers={"Content-Disposition": f'attachment; filename="{s["key"]}_values.json"'})
+
+
+# ------------------------------------------------------------------ Settings (FSD section 12.5)
+def _settings_note(screen: str, text: str) -> RedirectResponse:
+    return RedirectResponse(f"/settings?screen={screen}&note={quote_plus(text)}", status_code=303)
+
+
+@app.get("/settings", response_class=HTMLResponse)
+def settings(request: Request, screen: str = "profile", key: str = "", note: str | None = None):
+    user = signed_in(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    mine, system = dict(settings_page.MINE), dict(settings_page.SYSTEM)
+    if screen not in mine and not (screen in system and user["role"] == "admin"):
+        screen = "profile"                                   # System pages are for the admin only (SET-001)
+    token_id = auth._session_id(request.cookies.get(COOKIE, ""))
+    context = {"screen": screen, "note": note, "mine": settings_page.MINE, "system": settings_page.SYSTEM,
+               "heading": (mine | system)[screen], "events": settings_page.EVENTS, "system_events": settings_page.SYSTEM_EVENTS}
+    with user_session(user["user_id"]) as c:
+        all_runs = queries.runs(c)
+        chosen = viewed(request, all_runs)
+        context.update(runs=all_runs, run=chosen)
+        if screen == "broker":
+            context["d"] = settings_page.broker(c, chosen)
+        elif screen == "agents":
+            context["d"] = settings_page.agents(c, user["user_id"])
+        elif screen == "guardrails":
+            context["d"] = settings_page.guardrails(c, chosen)
+    if screen == "profile" or screen in system:
+        with connect() as conn:                              # the system connection: users, catalog, loads; no trading data
+            context["d"] = {"profile": lambda: settings_page.profile(conn, user, token_id),
+                            "users": lambda: settings_page.users(conn), "catalog": lambda: settings_page.catalog(conn, key),
+                            "data": lambda: settings_page.data(conn), "llm": lambda: settings_page.llm_page(conn),
+                            "security": lambda: settings_page.security(conn), "setup": lambda: settings_page.setup(conn),
+                            }.get(screen, dict)()
+    return page(request, user, "settings", "settings.html", **context)
+
+
+@app.post("/settings/do")
+async def settings_do(request: Request):
+    """Every change made on a Settings page. The role is checked before anything is touched."""
+    user = signed_in(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    f = {k: str(v) for k, v in (await request.form()).items()}
+    action, screen = f.get("action", ""), f.get("screen", "profile")
+    token_id = auth._session_id(request.cookies.get(COOKIE, ""))
+    try:
+        if action in ("profile_save", "password_change", "sessions_others"):
+            with connect() as conn:
+                if action == "profile_save":
+                    settings_page.save_profile(conn, user, f.get("display_name", ""), f.get("email", ""))
+                    text = "Profile saved."
+                elif action == "password_change":
+                    settings_page.change_password(conn, user, f.get("current", ""), f.get("new", ""), f.get("confirm", ""), token_id)
+                    text = "Password changed. Your other sessions were signed out."
+                else:
+                    text = f"{settings_page.sign_out_others(conn, user, token_id)} other session(s) signed out."
+        elif action == "agents_save":
+            if user["role"] not in CAN_TRADE:
+                raise settings_page.Refused("your role is read-only")
+            with user_session(user["user_id"]) as c:
+                settings_page.save_agents(c, user["user_id"], f.get("enabled") == "on", f.get("day_usd", ""), f.get("month_usd", ""))
+            text = "Agent settings saved."
+        elif user["role"] != "admin":
+            raise settings_page.Refused("this is a system setting, managed by the admin")
+        elif action == "llm_test":
+            with connect() as conn:
+                text = settings_page.test_llm(conn, user)
+        else:
+            with connect() as conn:
+                text = settings_page.admin_action(conn, user, action, f)
+    except settings_page.Refused as refused:
+        return _settings_note(screen, f"Not done: {refused}")
+    return _settings_note(screen, text)
 
 
 @app.get("/{name}", response_class=HTMLResponse)

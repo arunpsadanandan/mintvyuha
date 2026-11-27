@@ -560,3 +560,56 @@ def test_planners_saves_versions_and_refuses_what_is_not_allowed(world):
     assert "read-only" in reviewer.post("/planners/save", data={"horizon": "swing", "target_r": "3", "reason": "x"}).headers["location"]
     with connect() as conn:
         conn.execute("UPDATE app.users SET role = 'trader' WHERE username = %s", (NAMES[1],))
+
+
+def test_settings_pages_change_only_what_the_role_allows(world):
+    """SET-001, SET-010, SET-014, SET-020, USR-001: own settings for everyone; users and reviewer access for the admin only."""
+    extra = ("t_agents_admin", "t_agents_new", "t_agents_rev")
+    with connect() as conn:
+        conn.execute("DELETE FROM app.users WHERE username = ANY(%s)", (list(extra),))
+    try:
+        trader = signed_in_client(NAMES[0], "trader")
+        for screen, words in (("profile", "Active sessions"), ("broker", "Linked accounts"), ("notify", "Event matrix"),
+                              ("agents", "What agents may change"), ("guardrails", "Kill switch")):
+            page = trader.get(f"/settings?screen={screen}")
+            assert page.status_code == 200 and words in page.text and "managed by admin" in page.text, screen
+        assert "Profile &amp; security</h2>" in trader.get("/settings?screen=users").text          # a system page is not shown
+
+        def do(client, **fields):
+            return client.post("/settings/do", data=fields).headers["location"]
+
+        assert "Profile+saved" in do(trader, action="profile_save", screen="profile", display_name="Owner One", email="")
+        assert "not+right" in do(trader, action="password_change", screen="profile", current="wrong", new="x" * 12, confirm="x" * 12)
+        assert "admin+limit" in do(trader, action="agents_save", screen="agents", enabled="on", day_usd="99", month_usd="")
+        assert "saved" in do(trader, action="agents_save", screen="agents", enabled="on", day_usd="0.5", month_usd="5")
+        assert rows(world.owner, "SELECT day_usd::float8, agents_enabled FROM usr.agent_settings")[0] == (0.5, True)
+        assert "managed+by+the+admin" in do(trader, action="user_add", screen="users", username="t_agents_new", role="trader",
+                                            password="a long first password")
+        with connect() as conn:
+            assert conn.execute("SELECT count(*) FROM app.users WHERE username = 't_agents_new'").fetchone()[0] == 0
+
+        with connect() as conn:
+            conn.execute("INSERT INTO app.users (username, role) VALUES (%s, 'admin')", (extra[0],))
+        admin = signed_in_client(extra[0], "admin")
+        for screen in ("users", "catalog", "data", "providers", "llm", "alerts", "security", "setup"):
+            page = admin.get(f"/settings?screen={screen}")
+            assert page.status_code == 200 and "System setting: changes affect every user" in page.text, screen
+        assert "created" in do(admin, action="user_add", screen="users", username=extra[1], role="trader", password="a long first password")
+        assert "already+exists" in do(admin, action="user_add", screen="users", username=extra[1], role="trader", password="a long first password")
+        assert "at+least" in do(admin, action="user_add", screen="users", username="t_agents_short", role="trader", password="short")
+        assert "created" in do(admin, action="user_add", screen="users", username=extra[2], role="reviewer_ro", password="a long first password")
+        assert "can+read" in do(admin, action="grant", screen="users", reviewer=extra[2], owner=extra[1], days="10")
+        assert "trader%27s+space" in do(admin, action="grant", screen="users", reviewer=extra[1], owner=extra[2], days="10")
+        assert "no+longer" in do(admin, action="revoke", screen="users", reviewer=extra[2], owner=extra[1])
+        assert "now+disabled" in do(admin, action="user_disable", screen="users", username=extra[1])
+        assert "signed+in+with" in do(admin, action="user_disable", screen="users", username=extra[0])
+        assert "type+the+username" in do(admin, action="user_drop", screen="users", username=extra[1], confirm="")
+        assert "dropped" in do(admin, action="user_drop", screen="users", username=extra[1], confirm=extra[1])
+        with connect() as conn:
+            assert conn.execute("SELECT count(*) FROM app.users WHERE username = %s", (extra[1],)).fetchone()[0] == 0
+            assert conn.execute("SELECT count(*) FROM app.audit_log WHERE actor = %s AND event LIKE %s",
+                                (extra[0], "user % dropped%")).fetchone()[0] == 1
+    finally:
+        with connect() as conn:
+            conn.execute("DELETE FROM app.users WHERE username = ANY(%s)", (list(extra),))
+            conn.execute("DELETE FROM app.audit_log WHERE actor = ANY(%s)", (list(extra),))
