@@ -478,3 +478,53 @@ def research_finding_write(ctx: ToolContext, c, a: FindingArgs) -> dict:
                                source="themis backtest", strategy=a.strategy, timeframe="any", regime="any",
                                record_date=ctx.as_of.tz_convert(IST).date(), evidence_count=trades)
     return {"record_id": record}
+
+
+# ----------------------------------------------------------------------------- tree store (TOL-010)
+class TreeNode(BaseModel):
+    key: str
+    parent: str | None = None
+    level: int = Field(ge=1, le=2)
+    kind: Literal["diagnosis", "change", "hold"]
+    claim: str | None = None
+    variable_id: str | None = None
+    new_value: float | None = None
+    evidence: list[str] = Field(default_factory=list)
+    score: float | None = None
+    themis_score: float | None = None
+    status: Literal["kept", "pruned"] = "kept"
+    reason: str | None = None
+
+
+class TreeWriteArgs(BaseModel):
+    nodes: list[TreeNode]
+
+
+@tool("tree_write", "Store or update nodes of this review's tree: diagnoses, changes and Hold, with scores and status.",
+      TreeWriteArgs, agents=("metis", "themis"), writes=True)
+def tree_write(ctx: ToolContext, c, a: TreeWriteArgs) -> dict:
+    """A node written again is updated: a later score or a pruning is added without losing what was there."""
+    if ctx.run_id is None:
+        raise ToolError("no_run", "a tree can only be stored inside an agent run")
+    for n in a.nodes:
+        c.execute(
+            "INSERT INTO usr.tree_nodes (user_id, agent_run_id, node_key, parent_key, level, kind, claim, variable_id, "
+            "new_value, evidence, score, themis_score, status, reason) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+            "ON CONFLICT (agent_run_id, node_key) DO UPDATE SET "
+            "themis_score = COALESCE(EXCLUDED.themis_score, usr.tree_nodes.themis_score), "
+            "score = COALESCE(EXCLUDED.score, usr.tree_nodes.score), status = EXCLUDED.status, "
+            "reason = COALESCE(EXCLUDED.reason, usr.tree_nodes.reason)",
+            (ctx.user_id, ctx.run_id, n.key, n.parent, n.level, n.kind, n.claim, n.variable_id, n.new_value,
+             Jsonb(n.evidence), n.score, n.themis_score, n.status, n.reason))
+    return {"stored": len(a.nodes)}
+
+
+@tool("tree_read", "This review's tree: every node with its parent, claim, cited records, scores and status.",
+      NoArgs, agents=("metis", "themis", "athena"))
+def tree_read(ctx: ToolContext, c, a: NoArgs) -> dict:
+    cur = c.execute(
+        "SELECT node_key AS key, parent_key AS parent, level, kind, claim, variable_id, new_value::float8 AS new_value, "
+        "evidence, score::float8 AS score, themis_score::float8 AS themis_score, status, reason FROM usr.tree_nodes "
+        "WHERE user_id = %s AND agent_run_id = %s ORDER BY level, node_id", (ctx.user_id, ctx.run_id))
+    names = [d.name for d in cur.description]
+    return {"nodes": [dict(zip(names, r)) for r in cur.fetchall()]}

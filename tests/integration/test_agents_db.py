@@ -235,6 +235,13 @@ def test_a_full_review_ends_in_a_finding_with_every_step_recorded(world, small):
     assert ("metis", "tool", "research_memory_search") in steps and ("metis", "rule", "level 2 code checks") in steps
     assert ("themis", "rule", "weighted scores") in steps and ("athena", "tool", "proposal_write") in steps
     assert ("themis", "tool", "backtest_change") in steps and ("themis", "rule", "backtest pass rule") in steps
+    tree = rows(world.owner, "SELECT node_key, kind, status, score::float8, themis_score::float8 FROM usr.tree_nodes "
+                             "WHERE agent_run_id = %s ORDER BY node_id", out["agent_run_id"])
+    by_key = {r[0]: r for r in tree}                                        # the tree store holds every branch
+    assert by_key["regime_shift"][1:3] == ("diagnosis", "kept") and by_key["regime_shift/hold"][1] == "hold"
+    assert by_key["regime_shift/swing.target_r=2.5"][2:] == ("kept", 0.7, 0.8)      # Metis's score and Themis's
+    assert by_key["regime_shift/swing.target_r=3.5"][2] == "pruned" and by_key["hold"][4] == 0.49
+    assert rows(world.other, "SELECT count(*) FROM usr.tree_nodes")[0][0] == 0
     assert ("themis", "tool", "research_finding_write") in steps            # the measurement is now in the user's memory
     ((kind, body),) = rows(world.owner, "SELECT type, body FROM usr.research_records WHERE record_id = %s",
                            state["backtest"]["memory_record"])

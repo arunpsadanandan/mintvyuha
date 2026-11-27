@@ -166,7 +166,32 @@ def check_changes(changes: list[Change], kept: list[dict], registry: dict[str, V
     for d in kept:                                            # Hold is always a leaf (AGT-061)
         leaves.append({"level": 2, "kind": "hold", "diagnosis": d["name"], "claim": "make no change",
                        "evidence": [], "score": None, "status": "kept", "reason": None})
+    for leaf in leaves:
+        leaf["key"] = node_key(leaf)
     return leaves
+
+
+def node_key(node: dict) -> str:
+    """A node's name in the tree store: a diagnosis by its name, a leaf under its diagnosis."""
+    if node["level"] == 1:
+        return node["name"]
+    return f"{node['diagnosis']}/" + ("hold" if node["kind"] == "hold" else f"{node['variable_id']}={node['new_value']:g}")
+
+
+def store_tree(run: AgentRun, nodes: list[dict]) -> None:
+    """Write the whole tree, pruned branches included, to the tree store (TOL-010). Changes proposed twice
+    for the same diagnosis and value keep the first."""
+    rows, seen = [], set()
+    for n in nodes:
+        key = node_key(n)
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append({"key": key, "parent": None if n["level"] == 1 else n["diagnosis"], "level": n["level"],
+                     "kind": "diagnosis" if n["level"] == 1 else n["kind"], "claim": n.get("claim"),
+                     "variable_id": n.get("variable_id"), "new_value": n.get("new_value"), "evidence": n["evidence"],
+                     "score": n.get("score"), "status": n["status"], "reason": n.get("reason")})
+    run.need("metis", "tree_write", {"nodes": rows})
 
 
 # ----------------------------------------------------------------------------- prompts
@@ -213,6 +238,7 @@ def run_metis(run: AgentRun, regime: dict, review: dict) -> dict:
     nodes, kept = prune_diagnoses(level1.diagnoses, known)
     run.log("metis", "rule", "level 1 pruning", None, {"diagnoses": nodes})
     if not kept:
+        store_tree(run, nodes)
         raise HoldWithTree("Metis: no diagnosis is supported by a retrieved record", {"records": sorted(known), "nodes": nodes})
 
     allowed = [{k: v[k] for k in ("id", "label", "unit", "tier", "current", "default", "low", "high", "max_step")}
@@ -224,6 +250,7 @@ def run_metis(run: AgentRun, regime: dict, review: dict) -> dict:
     run.log("metis", "rule", "level 2 code checks", None, {"leaves": leaves})
 
     tree = {"records": sorted(known), "nodes": nodes + leaves}
+    store_tree(run, nodes + leaves)
     candidates = sorted([l for l in leaves if l["kind"] == "change" and l["status"] == "kept"], key=lambda l: -l["score"])
     if not candidates:
         raise HoldWithTree("Metis: no proposed change passed the code checks; Hold is the only leaf left", tree)

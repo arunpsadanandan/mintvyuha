@@ -186,3 +186,30 @@ def test_a_users_record_is_stored_in_their_space_and_found_only_by_them(world, i
     assert [h["id"] for h in call(ctx(world.owner, "metis"), "research_memory_search", search)["data"]["hits"]] == ["FND-001"]
     with user_session(world.owner) as c:
         assert memory.reindex_user(c, world.owner) == 1               # the index can always be rebuilt from the rows
+
+
+# ---- the same tools over MCP (FSD TOL-001, TOL-013)
+def test_the_mcp_server_offers_each_agent_only_its_tools_and_refuses_the_rest(world):
+    import asyncio
+    import json
+    import os
+    import sys
+
+    pytest.importorskip("mcp")
+    from mcp import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+
+    async def ask(agent):
+        server = StdioServerParameters(command=sys.executable, env=dict(os.environ), args=[
+            "-m", "mintvyuha.cli", "mcp-serve", "--user", NAMES[0], "--agent", agent, "--run", str(world.run)])
+        async with stdio_client(server) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            names = {t.name for t in (await session.list_tools()).tools}
+            answer = json.loads((await session.call_tool("trade_journal", {"limit": 5})).content[0].text)
+            return names, answer
+
+    names, answer = asyncio.run(ask("argus"))
+    assert names == {"market_data", "indicators", "market_index"}
+    assert answer["ok"] is False and answer["error"]["code"] == "not_allowed"        # refused by the server, not a prompt
+    names, answer = asyncio.run(ask("clio"))
+    assert "trade_journal" in names and answer["ok"] and len(answer["data"]["trades"]) == 1

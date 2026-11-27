@@ -109,6 +109,10 @@ def run_themis(run: AgentRun, regime: dict, review: dict, advice: dict, records:
     run.log("themis", "rule", "weighted scores", {"weights": WEIGHTS, "keep_at": KEEP_AT},
             {"options": [{k: o.get(k) for k in ("option", "kind", "variable_id", "new_value", "themis_score", "status",
                                                  "reason", "parts")} for o in judged]})
+    run.need("themis", "tree_write", {"nodes": [                 # the critic's scores go onto the same tree
+        {"key": o.get("key", "hold"), "parent": o.get("diagnosis"), "level": 2, "kind": o["kind"], "claim": o["claim"],
+         "variable_id": o.get("variable_id"), "new_value": o.get("new_value"), "evidence": o["evidence"],
+         "themis_score": o["themis_score"], "status": o["status"], "reason": o["reason"]} for o in judged]})
     if parts.get(HOLD) is None:
         raise Hold("Themis did not score Hold, so no change can be compared with it")
     return judged

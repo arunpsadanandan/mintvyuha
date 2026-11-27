@@ -8,6 +8,7 @@
   memory-index [--user U]                  rebuild the shared research memory, or one user's own index
   memory-search --user U "QUERY"           search research memory as that user
   tool --user U --agent A NAME [JSON]      call one agent tool the way that agent would
+  mcp-serve --user U --agent A [--run N]   serve that agent's tools over MCP (standard input and output)
   llm-check --user U                       one small LLM call through the routing rules; shows provider and cost
   agents-run --user U --run N [--session D]   the end-of-day agent review of a stored run
   agents-show --user U [--id K]            list agent runs, or print one run step by step
@@ -127,10 +128,15 @@ def cmd_memory_search(args) -> None:
 
 
 def cmd_tool(args) -> None:
-    import pandas as pd
-
     import mintvyuha.tools.readers  # noqa: F401  (registers the tools)
-    from mintvyuha.tools.base import ToolContext, call
+    from mintvyuha.tools.base import call
+    print(json.dumps(call(_tool_context(args), args.name, json.loads(args.arguments)), indent=2))
+
+
+def _tool_context(args):
+    """Who is acting and what time it is for them, from the command line."""
+    import pandas as pd
+    from mintvyuha.tools.base import ToolContext
     with connect() as conn:
         user_id = store.user_id_for(conn, args.user)
     if args.as_of:
@@ -143,8 +149,17 @@ def cmd_tool(args) -> None:
         as_of = pd.Timestamp(row[0]).tz_localize("Asia/Kolkata") + pd.Timedelta(hours=15, minutes=30)
     else:
         as_of = pd.Timestamp.now(tz="Asia/Kolkata")
-    ctx = ToolContext(user_id=user_id, agent=args.agent, as_of=as_of, horizon=args.horizon, source_run_id=args.run)
-    print(json.dumps(call(ctx, args.name, json.loads(args.arguments)), indent=2))
+    return ToolContext(user_id=user_id, agent=args.agent, as_of=as_of, horizon=args.horizon, source_run_id=args.run)
+
+
+def cmd_mcp_serve(args) -> None:
+    import asyncio
+
+    from mintvyuha.tools.base import AGENTS
+    from mintvyuha.tools.mcp_server import serve
+    if args.agent not in AGENTS:
+        raise SystemExit(f"the agent must be one of {', '.join(AGENTS)}")
+    asyncio.run(serve(_tool_context(args)))
 
 
 def cmd_llm_check(args) -> None:
@@ -325,6 +340,14 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("name")
     p.add_argument("arguments", nargs="?", default="{}", help="the tool's arguments as JSON")
     p.set_defaults(func=cmd_tool)
+
+    p = sub.add_parser("mcp-serve", help="serve one agent's tools over MCP")
+    p.add_argument("--user", required=True)
+    p.add_argument("--agent", required=True, help="argus, clio, metis, themis or athena")
+    p.add_argument("--run", type=int, help="the stored run under review")
+    p.add_argument("--as-of", help='the clock, e.g. "2026-10-30 15:30" (India time); default: the run\'s last close')
+    p.add_argument("--horizon", default="swing")
+    p.set_defaults(func=cmd_mcp_serve)
 
     p = sub.add_parser("llm-check", help="one small LLM call; shows provider and cost")
     p.add_argument("--user", required=True)
