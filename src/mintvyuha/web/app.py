@@ -24,7 +24,7 @@ from mintvyuha.config import LLM
 from mintvyuha.data.db import connect, user_session
 from mintvyuha.tools import readers
 from mintvyuha.tools.base import ToolContext
-from mintvyuha.web import auth, dash, queries
+from mintvyuha.web import auth, dash, planner, queries
 
 HERE = Path(__file__).parent
 COOKIE = "mv_session"
@@ -250,6 +250,110 @@ def aideck_decide(request: Request, proposal_id: int = Form(...), agent_run_id: 
     except (approval.DecisionRefused, ValueError) as problem:
         note = f"Nothing changed: {problem}"
     return RedirectResponse(f"/aideck?id={agent_run_id}&note={quote_plus(note)}", status_code=303)
+
+
+# ------------------------------------------------------------------ Planners (FSD section 12.3)
+def _planner_note(tab: str, text: str, key: str = "") -> RedirectResponse:
+    return RedirectResponse(f"/planners?tab={tab}" + (f"&key={key}" if key else "") + f"&note={quote_plus(text)}", status_code=303)
+
+
+@app.get("/planners", response_class=HTMLResponse)
+def planners(request: Request, tab: str = "swing", key: str = "", note: str | None = None):
+    user = signed_in(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    tab = tab if tab in ("intraday", "swing", "strategies") else "swing"
+    with user_session(user["user_id"]) as c:
+        all_runs = queries.runs(c)
+        chosen = viewed(request, all_runs)
+        listing = planner.catalog(c)
+        context = {"runs": all_runs, "run": chosen, "tab": tab, "note": note, "catalog": listing,
+                   "versions": {h: (c.execute("SELECT max(version_no) FROM usr.horizon_versions WHERE horizon = %s",
+                                              (h,)).fetchone()[0] or 0) for h in ("intraday", "swing")}}
+        if tab == "strategies":
+            first = (listing["enabled"] or listing["available"] or [{"key": ""}])[0]["key"]
+            context["s"] = planner.strategy_page(c, key or first)
+            context["mine"] = bool(context["s"]) and any(e["key"] == context["s"]["key"] for e in listing["enabled"])
+        else:
+            context["h"] = planner.horizon_page(c, tab)
+            context["dry"] = planner.dry_run(c, chosen, tab)
+    return page(request, user, "planners", "planners.html", **context)
+
+
+@app.post("/planners/save")
+async def planners_save(request: Request):
+    user = signed_in(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    form = {k: str(v) for k, v in (await request.form()).items()}
+    horizon = form.pop("horizon", "")
+    if user["role"] not in CAN_TRADE:
+        return _planner_note(horizon, "Your role is read-only, so nothing was saved.")
+    try:
+        with user_session(user["user_id"]) as c:
+            number = planner.save_horizon(c, user["user_id"], horizon, form, form.get("reason", ""), user["username"])
+    except planner.SaveRefused as refused:
+        return _planner_note(horizon, f"Not saved: {refused}")
+    return _planner_note(horizon, f"Saved as version {number}. Plans made from now on use it; open trades are not changed.")
+
+
+@app.post("/planners/restore")
+def planners_restore(request: Request, horizon: str = Form(...), version: int = Form(...)):
+    user = signed_in(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    if user["role"] not in CAN_TRADE:
+        return _planner_note(horizon, "Your role is read-only, so nothing was restored.")
+    try:
+        with user_session(user["user_id"]) as c:
+            number = planner.restore_horizon(c, user["user_id"], horizon, version, user["username"])
+    except planner.SaveRefused as refused:
+        return _planner_note(horizon, f"Not restored: {refused}")
+    return _planner_note(horizon, f"Version {version} restored as version {number}.")
+
+
+@app.post("/planners/strategy")
+def planners_strategy(request: Request, action: str = Form(...), key: str = Form(...), param: str = Form(""),
+                      swing: str = Form(""), intraday: str = Form(""), reason: str = Form("")):
+    """Enable a strategy, save one parameter, or reset to the catalog defaults. Each is a new version in the user's own space."""
+    user = signed_in(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    if user["role"] not in CAN_TRADE:
+        return _planner_note("strategies", "Your role is read-only, so nothing was changed.", key)
+    try:
+        with user_session(user["user_id"]) as c:
+            if action == "enable":
+                planner.enable(c, user["user_id"], key)
+                text = "Enabled: the catalog defaults were copied into your space as version 1."
+            elif action == "save":
+                saved = planner.save_parameter(c, user["user_id"], key, param, {"swing": swing, "intraday": intraday}, reason,
+                                               user["username"])
+                text = f"Saved {param}: {', '.join(saved)}. Each is a new version of your values."
+            elif action == "reset":
+                done = planner.reset_strategy(c, user["user_id"], key, user["username"])
+                text = f"Reset to the catalog defaults for {' and '.join(done)}, as new versions."
+            else:
+                text = "Nothing was done: unknown action."
+    except planner.SaveRefused as refused:
+        return _planner_note("strategies", f"Not saved: {refused}", key)
+    return _planner_note("strategies", text, key)
+
+
+@app.get("/planners/export")
+def planners_export(request: Request, key: str):
+    """Export (PLR-021): the user's current values of one strategy as a JSON file."""
+    user = signed_in(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    with user_session(user["user_id"]) as c:
+        s = planner.strategy_page(c, key)
+    if s is None:
+        return RedirectResponse("/planners?tab=strategies", status_code=303)
+    body = json.dumps({"strategy": s["key"], "rule_version": s["rule_version"], "versions": s["versions"], "values": s["values"]},
+                      indent=1, default=str)
+    return Response(body, media_type="application/json",
+                    headers={"Content-Disposition": f'attachment; filename="{s["key"]}_values.json"'})
 
 
 @app.get("/{name}", response_class=HTMLResponse)

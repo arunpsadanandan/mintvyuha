@@ -88,6 +88,7 @@ def active_horizon_version(c, user_id: int, horizon: str, defaults: dict) -> tup
 def new_version(c, user_id: int, horizon: str, owner: str, key: str, value: Any, reason: str, author: str,
                 strategy=None, defaults: dict | None = None, check=None) -> tuple[str, int]:
     """Create the next version of a user's values with ONE value changed (STF-061, STF-062). Versions are never edited.
+    A person's save may change several values in one version: pass them as a dict in `key` and leave `value` None.
 
     `owner` is "framework" for a horizon setting, otherwise a strategy key. `defaults` are used when the user has
     no version yet. `check(values)` must raise ValueError for values that are not allowed. Returns (table, version id).
@@ -99,7 +100,7 @@ def new_version(c, user_id: int, horizon: str, owner: str, key: str, value: Any,
     row = c.execute(f"SELECT version_no, {column} FROM {table} WHERE user_id = %s AND horizon = %s{where} "
                     "ORDER BY version_no DESC LIMIT 1", args).fetchone()
     number, values = row if row else (0, dict(defaults or {}))
-    values = {**values, key: value}
+    values = {**values, **(key if isinstance(key, dict) else {key: value})}          # one value, or several at once
     if check is not None:
         values = check(values) or values
     if owner == "framework":

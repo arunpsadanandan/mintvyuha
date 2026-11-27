@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% block title %}Planners{% endblock %}
+{% block heading %}Planners{% endblock %}
+{% block sub %}horizon settings and strategy parameters · every save creates a version{% endblock %}
+{% macro tier(f, short=False) %}{% if f.tier == 'T1' %}<span class="ai" title="Agents may propose changes within this step">AI·T1{% if f.step is not none and not short %} ±{{ '%g' | format(f.step) }}{% endif %}</span>{% elif f.tier == 'T2' %}<span class="ai t2" title="An agent's proposal needs your approval">AI·T2</span>{% else %}<span class="ai lk" title="Not tunable by agents">LOCK</span>{% endif %}{% endmacro %}
+{% block body %}
+<div class="plan">
+<div class="ptabs">
+ <a class="{{ 'on' if tab == 'intraday' }}" href="?tab=intraday">Intraday<b>{{ 'v' ~ versions.intraday if versions.intraday else 'defaults' }}</b></a>
+ <a class="{{ 'on' if tab == 'swing' }}" href="?tab=swing">Swing<b>{{ 'v' ~ versions.swing if versions.swing else 'defaults' }}</b></a>
+ <a class="{{ 'on' if tab == 'strategies' }}" href="?tab=strategies">Strategies<b>{{ catalog.enabled | length }}</b></a>
+</div>
+{% if note %}<div class="alert note" style="margin-top:12px">{{ note }}</div>{% endif %}
+
+{% if tab != 'strategies' %}
+<div class="hstrip"><h2>{{ h.horizon | capitalize }} planner</h2>
+ <span class="st c" title="Plans are built when a run is started; there is no scheduled planning job">○ Auto-plan off</span>
+ <span class="pk">{% if h.version.no %}v{{ h.version.no }} · saved {{ h.version.at | ist('%d %b %H:%M') }} · {{ h.version.author }}{% else %}system defaults · nothing saved yet{% endif %}</span>
+ <span class="sp"></span>
+ <div class="ops"><span class="btn sm dng dis" title="There is no live session, so no entry order is open">Cancel entry orders (0)</span><span class="btn sm warn dis" title="There is no live session, so nothing is planned">Clear planned (0)</span><span class="btn sm dis" title="Needs a live session">↻ Re-plan today</span></div>
+</div>
+<div class="sumline">{{ h.summary | join(' · ') }}</div>
+<form class="lay" id="hz" method="post" action="/planners/save"><input type="hidden" name="horizon" value="{{ h.horizon }}">
+ <nav class="toc">{% for s in h.sections %}<a href="#s_{{ s.key }}" data-sec="{{ s.key }}" class="{{ 'on' if loop.first }}">{{ s.title | replace(' management', '') }}<span class="n">{{ '🔒' if s.key == 'live' else (s.fields | length) + (2 if s.key == 'plan' else 0) }}</span></a>{% endfor %}
+  <div class="lg"><span class="ai">AI·T1</span> agents may propose, within the step shown<br><span class="ai t2">AI·T2</span> agent proposal needs approval<br><span class="ai lk">LOCK</span> human only<br><span style="color:#fbbf24">●</span> unsaved change</div>
+ </nav>
+ <div>
+ {% for s in h.sections %}
+  <div class="sec" id="s_{{ s.key }}"><div class="sh"><h3>{{ s.title }}</h3><span class="d">{{ s.about }}</span><span class="r">{% if s.key == 'live' %}<span class="ai lk">LOCKED · PAPER ONLY</span>{% endif %}</span></div>
+   {% if s.key == 'plan' %}<div class="fg">
+    <div class="f"><div class="lb">Strategies</div><div class="cks">{% for e in h.strategies %}<a class="ck on" href="?tab=strategies&key={{ e.key }}">{{ e.name }} · v{{ e.version }}</a>{% else %}<span class="ck">none enabled</span>{% endfor %}<a class="ck add" href="?tab=strategies">+ add</a></div><div class="hp">Configured on the Strategies tab</div></div>
+    <div class="f"><div class="lb">Default account</div><div class="in dis">{% if h.accounts %}{{ h.accounts[0].label }} · {{ h.accounts[0].broker }}<span class="u">{{ h.accounts[0].mode }}</span>{% else %}created with the first run{% endif %}</div><div class="hp">Orders and capital come from this account</div></div>
+   </div>{% endif %}
+   {% if s.fields %}<div class="fg">
+    {% for f in s.fields %}<div class="f" data-sec="{{ s.key }}" data-label="{{ f.label }}"><div class="lb">{{ f.label }}{{ tier(f) }}</div>
+     {% if f.choices %}<select class="in" name="{{ f.key }}" data-was="{{ f.shown }}" {{ 'disabled' if not can_trade }}>{% for o in f.choices %}<option value="{{ o }}" {{ 'selected' if o == f.value }}>{{ o }}</option>{% endfor %}</select>
+     {% else %}<div class="in"><input name="{{ f.key }}" value="{{ f.shown }}" data-was="{{ f.shown }}" inputmode="decimal" autocomplete="off" {% if f.low is not none %}data-low="{{ f.low }}" data-high="{{ f.high }}"{% endif %} {{ 'readonly' if not can_trade }} placeholder="{{ 'strategy’s own' if f.shown == '' }}"><span class="u">{{ f.unit }}</span></div>{% endif %}
+     <div class="hp"><span class="was"></span>{{ f.help }}</div></div>{% endfor %}
+   </div>{% endif %}
+   {% if s.key == 'live' %}<div class="locknote">{% for a in h.accounts %}{{ a.label }} ({{ a.broker }}) is on <b>{{ a.mode }}</b>. {% else %}No account exists for this horizon yet. {% endfor %}Real trading is off: orders are simulated against stored prices, with the fill assumptions above. Turning real trading on needs an admin and a live broker connection, neither of which is part of this build.</div>{% endif %}
+  </div>
+ {% endfor %}
+ </div>
+ <div class="rail">
+  <div class="rc"><div class="rh">Unsaved changes<span class="m" id="uc_n">0</span></div><div class="rb">
+   <div id="uc_list"><div class="hp" style="font-size:12px;color:var(--faint)">No change yet. Edit a field and it is listed here before anything is saved.</div></div>
+   <div class="okl" id="uc_ok" style="display:none"></div>
+   <textarea class="cm" name="reason" id="uc_reason" placeholder="Reason for change (saved with the version)…" {{ 'disabled' if not can_trade }}></textarea>
+   <div style="display:flex;gap:8px"><button class="btn sm" type="button" id="uc_discard">Discard</button><span style="flex:1"></span><button class="btn sm prim" type="submit" id="uc_save" disabled>Save as v{{ h.version.no + 1 if h.version.no else 2 }}</button></div>
+   {% if not can_trade %}<div class="hp" style="margin-top:8px">Your role is read-only.</div>{% endif %}
+  </div></div>
+  <div class="rc"><div class="rh">Dry run · last session<span class="m">{{ dry.session if dry else '' }}</span></div><div class="rb">
+   {% if dry %}<div class="fun">{% for st in dry.steps %}<div class="fu">{{ st.label }}<div class="bar2"><i class="{{ 'last' if loop.last }}" style="width:{{ st.width }}%"></i></div><b>{{ st.count | num(0) }}</b></div>{% endfor %}</div>
+   <div class="fsum"><div><b>{{ dry.plans }}</b>Plans</div><div><b>₹{{ '%.1f' | format(dry.capital / 100000) }} L</b>Capital used</div><div><b>₹{{ '%.2f' | format(dry.risk / 100000) }} L</b>Risk if all SL</div><div><b>{{ '1 : %.1f' | format(dry.reward) if dry.reward else '—' }}</b>Avg R:R</div></div>
+   <div class="hp" style="margin-top:8px">From run {{ dry.run_id }}, with the values that run used. It does not re-plan with unsaved edits.</div>
+   {% else %}<div class="hp" style="font-size:12px;color:var(--faint)">The run picked in the top bar is not a {{ h.horizon }} run, so there is no planning funnel to show.</div>{% endif %}
+  </div></div>
+  <div class="rc"><div class="rh">Version history<span class="m">{{ h.versions | length if h.version.no else 0 }}</span></div><div class="rb vh">
+   {% for v in h.versions %}<div class="v"><span class="id">{{ 'v' ~ v.no if v.no else '—' }}</span><span class="w">{% if v.at %}{{ v.at | ist('%d %b') }} · {% endif %}{{ v.author }}</span>
+    <span>{% if loop.first %}<span class="cur">current</span>{% else %}<a class="lnk" href="#" onclick="this.closest('.v').querySelector('.dfl').hidden^=1;return false">diff</a>{% if can_trade %} · <button class="lnk linkb" type="submit" form="rs{{ v.no }}">restore</button>{% endif %}{% endif %}</span>
+    <span class="t">{{ v.reason }}</span>
+    <span class="t dfl" {{ 'hidden' if not loop.first }}>{% for d in v.diff %}{{ d.label }} {{ d.before }} → {{ d.after }}{{ ' · ' if not loop.last }}{% else %}{{ 'no value differs from the one before' if v.no > 1 else '' }}{% endfor %}</span></div>{% endfor %}
+  </div></div>
+ </div>
+</form>
+{% for v in h.versions[1:] %}<form id="rs{{ v.no }}" method="post" action="/planners/restore"><input type="hidden" name="horizon" value="{{ h.horizon }}"><input type="hidden" name="version" value="{{ v.no }}"></form>{% endfor %}
+<script>
+(()=>{const form=document.getElementById('hz'),fields=[...form.querySelectorAll('[data-was]')],list=document.getElementById('uc_list'),empty=list.innerHTML,
+ n=document.getElementById('uc_n'),ok=document.getElementById('uc_ok'),save=document.getElementById('uc_save'),reason=document.getElementById('uc_reason');
+ function refresh(){let rows='',bad=0,count=0;const secs=new Set();
+  fields.forEach(e=>{const f=e.closest('.f'),was=e.dataset.was,now=e.value.trim(),ch=now!==was;f.classList.toggle('chg',ch);f.querySelector('.was').textContent=ch?('was '+(was||'—')+' · '):'';
+   if(!ch)return;count++;secs.add(f.dataset.sec);let note='no fixed range',out=false;
+   if(e.dataset.low!==undefined){const v=parseFloat(now);out=isNaN(v)||v<+e.dataset.low||v>+e.dataset.high;note=(out?'outside ':'within ')+e.dataset.low+' to '+e.dataset.high}
+   else if(e.tagName==='INPUT'&&now!==''&&isNaN(parseFloat(now))){out=true;note='not a number'}
+   if(out)bad++;rows+=`<div class="df"><span class="k">${f.dataset.label}</span><span class="v">${was||'—'} → <b>${now||'—'}</b></span><span class="c" ${out?'style="color:#fca5a5"':''}>${note}</span></div>`});
+  list.innerHTML=rows||empty;n.textContent=count;ok.style.display=count?'block':'none';
+  ok.textContent=bad?('✗ '+bad+' value'+(bad>1?'s':'')+' outside the allowed range'):'✓ All values within the allowed ranges';ok.style.color=bad?'#fca5a5':'#5fbf86';
+  save.disabled=!count||bad>0||!reason.value.trim()||reason.disabled;
+  document.querySelectorAll('.toc a').forEach(a=>{let d=a.querySelector('.ch');if(secs.has(a.dataset.sec)){if(!d){d=document.createElement('span');d.className='ch';a.querySelector('.n').style.display='none';a.appendChild(d)}}else if(d){d.remove();a.querySelector('.n').style.display=''}})}
+ fields.forEach(e=>e.addEventListener('input',refresh));reason.addEventListener('input',refresh);
+ document.getElementById('uc_discard').onclick=()=>{fields.forEach(e=>e.value=e.dataset.was);reason.value='';refresh()};
+ document.querySelectorAll('.toc a').forEach(a=>a.addEventListener('click',()=>{document.querySelectorAll('.toc a').forEach(x=>x.classList.remove('on'));a.classList.add('on')}));
+ window.addEventListener('beforeunload',e=>{if(+n.textContent&&!form.dataset.sent){e.preventDefault();e.returnValue=''}});form.addEventListener('submit',()=>form.dataset.sent=1);
+ refresh()})();
+</script>
+
+{% else %}
+<div class="slay">
+ <div class="slist"><div class="lh"><input class="srch" id="s_find" placeholder="⌕ Search strategies"></div>
+  <div class="lhd">Enabled in my space · {{ catalog.enabled | length }}</div>
+  {% for e in catalog.enabled %}<a class="si {{ 'on' if s and s.key == e.key }}" href="?tab=strategies&key={{ e.key }}" data-name="{{ e.name | lower }} {{ e.key }}"><div class="nm">{{ e.name }}<span class="st f">active</span></div>
+   <div class="mt">{{ e.key }} · {% for hz, no in e.versions.items() %}{{ hz }} v{{ no }}{{ ' · ' if not loop.last }}{% endfor %} · rules {{ e.rule_version }}</div>
+   <div class="hz">{% for hz in e.horizons %}<span class="hzt {{ 'sw2' if hz == 'swing' else 'in2' }}">{{ hz | capitalize }}</span>{% endfor %}</div></a>
+  {% else %}<div class="si" style="color:var(--faint);font-size:12px">None yet. Enable one from the catalog below.</div>{% endfor %}
+  <div class="lhd">Available in catalog · {{ catalog.available | length }}</div>
+  {% for e in catalog.available %}<div class="si {{ 'on' if s and s.key == e.key }}" data-name="{{ e.name | lower }} {{ e.key }}"><div class="nm"><a href="?tab=strategies&key={{ e.key }}">{{ e.name }}</a>
+    {% if can_trade %}<form method="post" action="/planners/strategy" style="margin-left:auto"><input type="hidden" name="key" value="{{ e.key }}"><button class="btn sm" name="action" value="enable" type="submit">Enable</button></form>{% endif %}</div>
+   <div class="mt">{{ e.key }} · rules {{ e.rule_version }} · {{ e.params }} params</div>
+   <div class="hz">{% for hz in e.horizons %}<span class="hzt {{ 'sw2' if hz == 'swing' else 'in2' }}">{{ hz | capitalize }}</span>{% endfor %}</div></div>
+  {% else %}<div class="si" style="color:var(--faint);font-size:12px">Every published strategy is already in your space.</div>{% endfor %}
+  <div class="lf">New strategies are published by the admin. Enabling one copies its default values into your space.</div>
+ </div>
+ <div>
+ {% if not s %}<div class="sec"><div class="fg" style="color:var(--muted)">No strategy is published in the catalog yet.</div></div>
+ {% else %}
+  <div class="dhead"><div class="t1"><h2>{{ s.name }}</h2><span class="st {{ 'f' if mine else 'c' }}">{{ 'active' if mine else 'not enabled' }}</span>
+    <span class="vsel">{% for hz in s.horizons %}{{ hz }} {{ 'v' ~ s.versions[hz] if s.versions[hz] else 'default' }}{{ ' · ' if not loop.last }}{% endfor %}</span><span class="sp"></span>
+    <span class="btn sm" id="cmp_btn">⇄ Compare</span>
+    {% if can_trade and mine %}<form method="post" action="/planners/strategy" onsubmit="return confirm('Reset every value of this strategy to the catalog default? This is saved as a new version.')"><input type="hidden" name="key" value="{{ s.key }}"><button class="btn sm" name="action" value="reset" type="submit">↺ Reset</button></form>{% endif %}
+    <a class="btn sm" href="/planners/export?key={{ s.key }}">⇩ Export</a>
+    <span class="btn sm dng dis" title="There is no per-user off switch yet: a strategy runs only in the runs you start with it">Disable for me</span></div>
+   <div class="meta2"><span>Key <b>{{ s.key }}</b></span><span>Enabled for <b>{{ s.horizons | map('capitalize') | join(' · ') }}</b></span><span>Rules <b>{{ s.rule_version }}</b></span>
+    <span>Mine <b>{% for hz in s.horizons %}{{ hz }} {{ 'v' ~ s.versions[hz] if s.versions[hz] else '—' }}{{ ' · ' if not loop.last }}{% endfor %}</b></span><span>Score scale <b>{{ '%g' | format(s.score_range[0]) }}–{{ '%g' | format(s.score_range[1]) }}</b></span><span>Trades <b>{{ s.trades }}</b></span></div>
+   <div class="desc"><div><h4>Idea</h4>{{ s.description.idea }}</div><div><h4>Setup</h4>{{ s.description.setup }}</div><div><h4>Entry &amp; exit</h4>{{ s.description.entry_exit }}</div><div><h4>Avoid</h4>{{ s.description.avoid }}</div></div>
+  </div>
+  <div class="pt" id="cmp" hidden><div class="tb"><b style="font-size:13px">Versions of my values</b><span class="hp">each save is a new version; nothing is overwritten</span></div>
+   <div class="vh" style="padding:6px 16px 10px">{% for hz in s.horizons %}{% for v in s.history[hz] %}<div class="v"><span class="id">v{{ v.no }}</span><span class="w">{{ hz }} · {{ v.at | ist('%d %b %H:%M') }} · {{ v.author }}</span><span>{% if loop.first %}<span class="cur">current</span>{% endif %}</span>
+     <span class="t">{{ v.reason }}{% if v.diff and v.no > 1 %} — {% for d in v.diff %}{{ d.label }} {{ d.before }} → {{ d.after }}{{ ' · ' if not loop.last }}{% endfor %}{% endif %}</span></div>{% endfor %}{% else %}<div class="hp">Not enabled yet, so there are no versions.</div>{% endfor %}</div></div>
+  <div class="pt"><div class="tb"><b style="font-size:13px;margin-right:6px">Parameters</b>
+    <span class="chip on" data-f="all">All <b>{{ s.counts.all }}</b></span>{% for g, count in s.groups %}<span class="chip" data-f="g:{{ g }}">{{ g }} <b>{{ count }}</b></span>{% endfor %}
+    <span class="chip" data-f="tunable">AI-tunable only <b>{{ s.counts.tunable }}</b></span><span class="chip" data-f="changed">Changed from default <b>{{ s.counts.changed }}</b></span>
+    <input class="srch" id="p_find" style="margin-left:auto;width:160px" placeholder="⌕ Search"></div>
+   <table><thead><tr><th>Parameter</th>{% for hz in s.horizons %}<th style="text-align:right">{{ hz | capitalize }}</th>{% endfor %}<th>Unit</th><th>Allowed range</th><th>Max step</th><th>AI</th><th>Last change</th><th></th></tr></thead><tbody>
+   {% for g, count in s.groups %}<tr class="grp" data-g="{{ g }}"><td colspan="{{ 7 + (s.horizons | length) }}">{{ g }}<span>{{ count }}</span></td></tr>
+    {% for r in s.rows if r.group == g %}<tr class="prow" data-g="{{ r.group }}" data-tunable="{{ 1 if r.tier != 'LOCK' else 0 }}" data-changed="{{ 1 if r.any_changed else 0 }}" data-name="{{ r.label | lower }} {{ r.key }}">
+     <td><div class="pn">{{ r.label }}</div><div class="pk">{{ r.key }}</div></td>
+     {% for hz in s.horizons %}<td class="pv"><span class="val">{{ r['values'][hz] }}</span>{% if r.editable and mine and can_trade %}<input class="ein" form="pf_{{ r.key }}" name="{{ hz }}" value="{{ r['values'][hz] }}" data-was="{{ r['values'][hz] }}" inputmode="decimal" autocomplete="off" hidden>{% endif %}{% if r.changed[hz] %}<div class="ovr">default {{ r.defaults[hz] }}</div>{% endif %}</td>{% endfor %}
+     <td class="rng">{{ r.unit or '—' }}</td><td class="rng">{{ '%g–%g' | format(r.low, r.high) if r.low is not none else 'fixed' }}</td><td class="rng">{{ '±%g' | format(r.step) if r.step is not none else '—' }}</td>
+     <td>{{ tier(r, True) }}</td><td class="rng">{% if r.last %}{{ r.last.at | ist('%d %b') }} · {{ r.last.author }}{% else %}—{% endif %}</td>
+     <td class="ed">{% if r.editable and mine and can_trade %}<span class="pen" title="Edit">✎</span><form id="pf_{{ r.key }}" method="post" action="/planners/strategy" hidden><input type="hidden" name="key" value="{{ s.key }}"><input type="hidden" name="param" value="{{ r.key }}"><input type="hidden" name="reason" value=""><button class="btn sm prim" name="action" value="save" type="submit">Save</button> <a class="lnk cancel" href="#">cancel</a></form>{% endif %}</td></tr>{% endfor %}
+   {% endfor %}</tbody></table>
+   <div class="foot"><span id="p_note">{% if not mine %}Enable this strategy to edit its values.{% elif not can_trade %}Your role is read-only.{% else %}✎ edits one parameter in its row and saves it as your next version · values must stay inside the allowed range · <span class="ovr">amber</span> = changed from default{% endif %}</span></div>
+  </div>
+ {% endif %}
+ </div>
+</div>
+<script>
+(()=>{const rows=[...document.querySelectorAll('tr.prow')],grps=[...document.querySelectorAll('tr.grp')],find=document.getElementById('p_find');let filter='all';
+ function apply(){const q=(find?find.value:'').toLowerCase();rows.forEach(r=>{const ok=(filter==='all'||(filter==='tunable'&&r.dataset.tunable==='1')||(filter==='changed'&&r.dataset.changed==='1')||filter==='g:'+r.dataset.g)&&(!q||r.dataset.name.includes(q));r.hidden=!ok});
+  grps.forEach(g=>g.hidden=!rows.some(r=>!r.hidden&&r.dataset.g===g.dataset.g))}
+ document.querySelectorAll('.chip[data-f]').forEach(c=>c.onclick=()=>{document.querySelectorAll('.chip[data-f]').forEach(x=>x.classList.remove('on'));c.classList.add('on');filter=c.dataset.f;apply()});
+ if(find)find.oninput=apply;
+ rows.forEach(r=>{const pen=r.querySelector('.pen');if(!pen)return;const form=r.querySelector('form'),ins=[...r.querySelectorAll('input.ein')],vals=[...r.querySelectorAll('.val')];
+  const set=on=>{r.classList.toggle('edit',on);ins.forEach(i=>{i.hidden=!on;if(!on)i.value=i.dataset.was});vals.forEach(v=>v.hidden=on);form.hidden=!on;pen.hidden=on;if(on)ins[0].focus()};
+  pen.onclick=()=>{rows.forEach(x=>{if(x!==r&&x.classList.contains('edit'))x.querySelector('.cancel').click()});set(true)};r.querySelector('.cancel').onclick=e=>{e.preventDefault();set(false)}});
+ const cb=document.getElementById('cmp_btn');if(cb)cb.onclick=()=>{const p=document.getElementById('cmp');p.hidden=!p.hidden};
+ const sf=document.getElementById('s_find');if(sf)sf.oninput=()=>document.querySelectorAll('.slist [data-name]').forEach(e=>e.hidden=!e.dataset.name.includes(sf.value.toLowerCase()))})();
+</script>
+{% endif %}
+</div>
+{% endblock %}

@@ -96,3 +96,53 @@ SETTING_DEFS = (
     _d("slippage_pct", "Slippage on stop and market exits", "Paper fills", "%"),
     _d("tick_size", "Tick size", "Paper fills", "rupees"),
 )
+
+
+# ----------------------------------------------------------------------------- what a person may save (FSD PLR-009)
+CHOICES = {"direction": ("long", "short", "both"), "trail_mode": ("atr", "ladder")}
+PERCENT = ("risk_per_trade_pct", "max_position_pct", "drawdown_stop_pct", "recovery_margin_pct", "account_stop_pct",
+           "arm_distance_pct", "charges_pct", "slippage_pct")
+
+
+def parse_setting(key: str, text: str, horizon: str) -> Any:
+    """Text from a form -> the setting's own type. An empty minimum score means "use the strategy's own"."""
+    default = getattr(DEFAULTS[horizon], key)
+    text = text.strip()
+    if key in CHOICES:
+        return text
+    if key == "min_score":
+        return None if text == "" else float(text)
+    return int(float(text)) if isinstance(default, int) and float(text) == int(float(text)) else float(text)
+
+
+def check_settings(horizon: str, values: dict[str, Any]) -> list[str]:
+    """Every reason these horizon values may not be saved; an empty list means they may. A person may change any
+    setting, LOCK included; a setting with a declared range must stay inside it."""
+    problems = []
+    try:
+        settings_from(horizon, values)
+    except (ValueError, TypeError) as exc:
+        return [str(exc)]
+    defs = {d.key: d for d in SETTING_DEFS}
+    for key, value in values.items():
+        d = defs.get(key)
+        if d is None:
+            continue
+        if key in CHOICES:
+            if value not in CHOICES[key]:
+                problems.append(f"{d.label}: must be one of {', '.join(CHOICES[key])}")
+            continue
+        if value is None:
+            if key != "min_score":
+                problems.append(f"{d.label}: a value is needed")
+            continue
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            problems.append(f"{d.label}: needs a number")
+        elif d.low is not None and not d.low <= value <= d.high:
+            problems.append(f"{d.label}: {value:g} is outside the allowed range {d.low:g} to {d.high:g}")
+        elif value < 0 or (value == 0 and key not in ("min_price", "min_turnover", "min_score", "charges_pct", "slippage_pct",
+                                                      "recovery_margin_pct")):
+            problems.append(f"{d.label}: must be above zero")
+        elif key in PERCENT and value > 100:
+            problems.append(f"{d.label}: a percentage cannot be above 100")
+    return problems

@@ -520,3 +520,43 @@ def test_the_dashboard_and_portfolio_show_the_owners_run(world):
     assert nothing.status_code == 200 and ("No holding matches" in nothing.text or "No open positions" in nothing.text)
     other = signed_in_client(NAMES[1], "trader").get("/dashboard")
     assert "No run is stored for this user yet" in other.text                                           # isolation
+
+
+def test_planners_saves_versions_and_refuses_what_is_not_allowed(world):
+    """PLR-001, PLR-008, PLR-009, PLR-011, PLR-022, PLR-025: a save is a new version; out-of-range or unexplained saves are refused."""
+    client = signed_in_client(NAMES[0], "trader")
+    page = client.get("/planners?tab=swing")
+    assert page.status_code == 200
+    for words in ("Swing planner", "Unsaved changes", "Version history", "Capital &amp; risk", "Live execution", 'name="target_r"'):
+        assert words in page.text, words
+    before = rows(world.owner, "SELECT max(version_no) FROM usr.horizon_versions WHERE horizon = 'swing'")[0][0]
+
+    def save(**fields):
+        return client.post("/planners/save", data={"horizon": "swing", **fields}).headers["location"]
+
+    assert "reason+is+needed" in save(target_r="2.5", reason="  ")
+    assert "outside+the+allowed+range" in save(target_r="9", reason="too far")
+    assert "not+a+number" in save(target_r="lots", reason="typo")
+    assert "nothing+was+changed" in save(reason="no edit")
+    assert rows(world.owner, "SELECT max(version_no) FROM usr.horizon_versions WHERE horizon = 'swing'")[0][0] == before
+    assert f"version+{before + 1}" in save(target_r="2.5", max_open_positions="8", reason="wider target, fewer positions")
+    saved = rows(world.owner, "SELECT setting_values, reason, author FROM usr.horizon_versions WHERE horizon = 'swing' "
+                              "ORDER BY version_no DESC LIMIT 1")[0]
+    assert saved[0]["target_r"] == 2.5 and saved[0]["max_open_positions"] == 8 and saved[2] == NAMES[0]
+    assert "Initial target" in client.get("/planners?tab=swing").text and "→ 2.5" in client.get("/planners?tab=swing").text
+    restored = client.post("/planners/restore", data={"horizon": "swing", "version": before}).headers["location"]
+    assert f"restored+as+version+{before + 2}" in restored
+    assert rows(world.owner, "SELECT setting_values->>'max_open_positions' FROM usr.horizon_versions WHERE horizon = 'swing' "
+                             "ORDER BY version_no DESC LIMIT 1")[0][0] != "8"
+
+    listing = client.get("/planners?tab=strategies")
+    assert listing.status_code == 200 and "Enabled in my space" in listing.text and "Allowed range" in listing.text
+    key = rows(world.owner, "SELECT strategy_key FROM usr.strategy_versions LIMIT 1")[0][0]
+    assert client.get(f"/planners/export?key={key}").headers["content-type"].startswith("application/json")
+    refused = client.post("/planners/strategy", data={"action": "save", "key": key, "param": "no_such_parameter", "swing": "1"})
+    assert "no+such+parameter" in refused.headers["location"]
+
+    reviewer = signed_in_client(NAMES[1], "reviewer_ro")
+    assert "read-only" in reviewer.post("/planners/save", data={"horizon": "swing", "target_r": "3", "reason": "x"}).headers["location"]
+    with connect() as conn:
+        conn.execute("UPDATE app.users SET role = 'trader' WHERE username = %s", (NAMES[1],))
