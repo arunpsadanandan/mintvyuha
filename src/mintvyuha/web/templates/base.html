@@ -8,7 +8,7 @@
  <a class="nv {{ 'on' if active == 'dashboard' }}" href="/dashboard"><span class="i">◧</span>Dashboard</a>
  <a class="nv {{ 'on' if active == 'planners' }}" href="/planners"><span class="i">⌖</span>Planners</a>
  <a class="nv {{ 'on' if active == 'portfolio' }}" href="/portfolio"><span class="i">▤</span>Portfolio</a>
- <a class="nv {{ 'on' if active == 'aideck' }}" href="/aideck"><span class="i">✦</span>AI Deck</a>
+ <a class="nv {{ 'on' if active == 'aideck' }}" href="/aideck"><span class="i">✦</span>AI Deck{% if waiting %}<span class="tag a b" style="margin-left:auto">{{ waiting }}</span>{% endif %}</a>
  <div class="grp">System</div>
  <a class="nv {{ 'on' if active == 'settings' }}" href="/settings"><span class="i">⚙</span>Settings</a>
  <div class="me"><div class="av">{{ user.display_name[0] | upper }}</div>

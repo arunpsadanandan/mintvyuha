@@ -1,0 +1,175 @@
+{% extends "base.html" %}
+{% block title %}AI Deck{% endblock %}
+{% block heading %}AI Deck{% endblock %}
+{% block sub %}{% if run %}agent reviews · review {{ run.agent_run_id }} · session {{ run.session }}{% else %}no reviews yet{% endif %}{% endblock %}
+{% block pills %}{% if run and run.source_run_id %}<span class="pill"><span class="dot amber"></span>REPLAY · run {{ run.source_run_id }}</span>{% endif %}{% endblock %}
+{% block body %}
+{% set agent_name = {'gate': 'Gate', 'argus': 'Argus', 'clio': 'Clio', 'metis': 'Metis', 'themis': 'Themis', 'athena': 'Athena',
+                     'pick': 'Margin rule', 'backtest': 'Backtest', 'send': 'Athena'} %}
+{% set role_of = {'gate': 'change-control checks', 'argus': 'market regime', 'clio': 'trade review', 'metis': 'diagnosis and changes',
+                  'themis': 'independent scoring', 'pick': 'pick by score', 'backtest': 'test of the pick', 'send': 'proposal to you'} %}
+{% if note %}<div class="alert note">{{ note }}</div>{% endif %}
+{% if not run %}
+ <div class="card"><div class="cb" style="color:var(--muted)">No agent review has run for this user yet. Reviews are started from the command line: <span class="m">agents-run --user … --run …</span></div></div>
+{% else %}
+
+ <div class="r6">
+  <div class="tile"><div class="l">Proposals, 30 days</div><div class="v">{{ figures.waiting }} <span class="unit">waiting</span></div><div class="d">{{ figures.approved }} approved · {{ figures.rejected }} rejected</div></div>
+  <div class="tile"><div class="l">LLM calls</div><div class="v">{{ figures.llm_calls }}<span class="unit"> / {{ limits.max_llm_calls }}</span></div><div class="d">limit per review</div></div>
+  <div class="tile"><div class="l">Model time</div><div class="v">{{ '%.0f' | format(figures.model_seconds) }}s<span class="unit"> / {{ limits.max_seconds }}s</span></div><div class="d">whole review {{ '%.0f' | format(figures.seconds) }}s</div></div>
+  <div class="tile"><div class="l">Records retrieved</div><div class="v">{{ figures.records }}</div><div class="d">from research memory</div></div>
+  <div class="tile"><div class="l">Steps recorded</div><div class="v">{{ figures.steps }}</div><div class="d">checks, tools, model, rules</div></div>
+  <div class="tile"><div class="l">Cost</div><div class="v">${{ '%.4f' | format(figures.cost) }}</div><div class="d">this review</div></div>
+ </div>
+
+ <div class="card">
+  <div class="ch"><h3>Reviews</h3><span class="meta">every review is listed, including those that ended in Hold · select a row</span></div>
+  <div class="tw deck"><table><thead><tr><th>Review</th><th>Session</th><th>Run</th><th>Horizon</th><th>Regime</th><th>Result</th><th>Proposal</th><th>Tier</th><th style="text-align:right">Themis</th><th style="text-align:right">Margin</th><th>Status</th><th>Decided by</th><th style="text-align:right">Calls</th><th style="text-align:right">Cost</th></tr></thead><tbody>
+  {% for r in reviews %}<tr class="{{ 'pick' if r.agent_run_id == run.agent_run_id }}" onclick="location='/aideck?id={{ r.agent_run_id }}'">
+   <td class="m"><a href="/aideck?id={{ r.agent_run_id }}">{{ r.agent_run_id }}</a></td><td class="m">{{ r.session }}</td><td class="m">{{ r.source_run_id or 'live' }}</td>
+   <td><span class="tag {{ 'b' if r.horizon == 'swing' else 'a' }}">{{ r.horizon | capitalize }}</span></td>
+   <td>{{ (r.regime or '—') | replace('_', ' ') }}</td>
+   <td><span class="st {{ {'proposal': 'f', 'hold': 'c', 'finding': 'o'}.get(r.result, 'p') }}">{{ r.result or r.status }}</span></td>
+   <td>{% if r.variable_id %}<span class="m">{{ r.variable_id }} → {{ '%g' | format(r.new_value) }}</span>{% else %}<span class="why" title="{{ r.reason or '' }}">{{ (r.reason or '') | truncate(70) }}</span>{% endif %}</td>
+   <td>{{ r.tier or '—' }}</td><td class="n">{{ '%.3f' | format(r.themis_score) if r.themis_score is not none else '—' }}</td>
+   <td class="n">{{ '%+.3f' | format(r.margin) if r.margin is not none else '—' }}</td>
+   <td>{% if r.proposal_status %}<span class="st {{ {'waiting': 'p', 'approved': 'f', 'approved_with_edit': 'f', 'rejected': 'r'}.get(r.proposal_status, 'c') }}">{{ r.proposal_status | replace('_', ' ') }}</span>{% else %}—{% endif %}</td>
+   <td>{{ r.decided_by or '—' }}</td><td class="n">{{ r.llm_calls }}</td><td class="n">${{ '%.4f' | format(r.cost_usd) }}</td></tr>
+  {% endfor %}</tbody></table></div>
+ </div>
+
+ <div class="card" style="margin-top:12px">
+  <div class="ch"><h3>Flow of review {{ run.agent_run_id }}</h3>
+   <span class="meta">{% if run.result == 'hold' %}ended in Hold{% elif run.result == 'proposal' %}sent a proposal{% else %}{{ run.result or run.status }}{% endif %}{% if run.regime %} · regime {{ run.regime | replace('_', ' ') }}{% endif %}</span></div>
+  <div class="cb">
+   <div class="flow">{% for f in flow %}
+    <div class="fn {{ f.state }} {{ 'code' if f.name in ('gate', 'pick', 'backtest') else 'agent' }}">
+     <div class="ft">{{ agent_name[f.name] }}</div><div class="fr">{{ role_of[f.name] }}</div>
+     <div class="fm">{% if f.state == 'todo' %}not reached{% else %}{{ f.steps }} steps{% if f.llm %} · {{ f.llm }} model{% endif %} · {{ '%.1f' | format(f.ms / 1000) }}s{% endif %}</div>
+    </div>{% if not loop.last %}<div class="fa {{ 'on' if flow[loop.index].state != 'todo' }}">→</div>{% endif %}{% endfor %}
+    <div class="fa on">→</div>
+    <div class="fn end {{ 'held' if run.result == 'hold' else 'sent' }}"><div class="ft">{{ 'Hold' if run.result == 'hold' else 'Your decision' }}</div><div class="fr">{{ 'no change' if run.result == 'hold' else 'approve, edit or reject' }}</div></div>
+   </div>
+   {% if run.reason %}<div class="reason"><b>Why it ended in Hold:</b> {{ run.reason }}</div>{% endif %}
+   <div class="legend"><span class="lg agent"></span>agent (uses the model) <span class="lg code"></span>code step or rule <span class="lg stop"></span>stopped here <span class="lg todo"></span>not reached</div>
+  </div>
+ </div>
+
+ <div class="grid g-1-1" style="margin-top:12px">
+  <div class="card">
+   <div class="ch"><h3>Tree of Thought</h3><span class="meta">finding → diagnoses → changes · Hold is always a leaf</span></div>
+   <div class="cb">
+    {% set finding = run.state.get('finding') %}
+    {% if finding %}<div class="tn root"><span>Clio's finding: <b>{{ finding.pattern }}</b> · {{ run.state.flagged.time_window | replace('_', ' ') }} slice, {{ run.state.flagged.trades }} trades, {{ '%+.2f' | format(run.state.flagged.expectancy_r) }}R</span></div>
+     <div class="say">{{ finding.summary }}</div>{% endif %}
+    {% for d in tree %}
+     <div class="tn {{ 'k' if d.status == 'kept' else 'x' }}"><span>{{ d.key | replace('_', ' ') }}</span><b>{{ '%.2f' | format(d.score) if d.score is not none else '' }}</b></div>
+     {% if d.status != 'kept' %}<div class="why2">pruned: {{ d.reason }}</div>{% endif %}
+     <div class="kids">{% for n in d.children %}
+      {% set chosen = proposal and n.variable_id == proposal.variable_id and n.new_value == proposal.new_value %}
+      <div class="tn {{ 's' if chosen else 'k' if n.status == 'kept' else 'x' }}" title="{{ n.claim or '' }}">
+       <span>{% if n.kind == 'hold' %}Hold: make no change{% else %}{{ n.variable_id }} → {{ '%g' | format(n.new_value) }}{% endif %}</span>
+       <b>{% if n.score is not none %}M {{ '%.2f' | format(n.score) }}{% endif %}{% if n.themis_score is not none %} · T {{ '%.2f' | format(n.themis_score) }}{% endif %}</b></div>
+      {% if n.status != 'kept' %}<div class="why2">pruned: {{ n.reason }}</div>{% endif %}
+     {% endfor %}</div>
+    {% else %}<div style="color:var(--muted)">This review ended before Metis built a tree.</div>{% endfor %}
+    {% if tree %}<div class="legend">M = Metis's own score · T = Themis's independent score · dashed = pruned{% if proposal %} · solid green = sent to you{% endif %}</div>{% endif %}
+   </div>
+  </div>
+
+  <div class="card">
+   <div class="ch"><h3>Themis: every option against Hold</h3><span class="meta">weights 0.35 · 0.25 · 0.20 · 0.20</span></div>
+   <div class="cb">
+    {% set judged = run.state.get('judged') or [] %}
+    {% for o in judged %}
+     <div class="opt"><div class="oh"><span class="m">{% if o.kind == 'hold' %}Hold{% else %}{{ o.variable_id }} → {{ '%g' | format(o.new_value) }}{% endif %}</span>
+       <span class="tag {{ 'r' if o.status == 'pruned' else 'g' if o.kind != 'hold' else '' }}">{{ '%.3f' | format(o.themis_score) }}</span></div>
+      {% if o.parts %}<div class="bars">
+       {% for label, key, good in [('evidence support', 'evidence_support', true), ('regime fit', 'regime_fit', true), ('contradiction', 'contradiction', false), ('risk', 'risk', false)] %}
+        <div class="bl">{{ label }}</div><div class="bt"><div class="bf {{ 'good' if good else 'bad' }}" style="width:{{ (o.parts[key] * 100) | round | int }}%"></div></div><div class="bv">{{ '%.2f' | format(o.parts[key]) }}</div>
+       {% endfor %}</div>{% if o.parts.note %}<div class="say">{{ o.parts.note }}</div>{% endif %}{% endif %}
+      {% if o.reason %}<div class="why2">{{ o.reason }}</div>{% endif %}</div>
+    {% else %}<div style="color:var(--muted)">This review ended before Themis scored anything.</div>{% endfor %}
+   </div>
+  </div>
+ </div>
+
+ {% set bt = run.state.get('backtest') %}
+ {% if bt %}
+ <div class="card" style="margin-top:12px">
+  <div class="ch"><h3>Backtest of the picked change</h3><span class="meta">{{ bt.change.variable_id }} → {{ '%g' | format(bt.change.new_value) }} · {{ bt.period.from }} to {{ bt.period.to }} · {{ 'passed' if bt.passed else 'refused' }}</span></div>
+  <div class="tw"><table><thead><tr><th>Trades entered in</th><th style="text-align:right">Trades before</th><th style="text-align:right">Result before</th><th style="text-align:right">Trades after</th><th style="text-align:right">Result after</th><th style="text-align:right">Change</th></tr></thead><tbody>
+   {% for s in [bt.comparison.overall, bt.comparison.held_out, bt.comparison.in_sample] + bt.comparison.regimes %}<tr>
+    <td>{{ s.segment | replace('_', ' ') }}</td><td class="n">{{ s.baseline.trades }}</td><td class="n">{{ '%+.3f' | format(s.baseline.expectancy_r) if s.baseline.expectancy_r is not none else '—' }}R</td>
+    <td class="n">{{ s.variant.trades }}</td><td class="n">{{ '%+.3f' | format(s.variant.expectancy_r) if s.variant.expectancy_r is not none else '—' }}R</td>
+    <td class="n {{ 'pos' if s.change_r is not none and s.change_r > 0 else 'neg' if s.change_r is not none and s.change_r < 0 }}">{{ '%+.3f' | format(s.change_r) if s.change_r is not none else '—' }}R</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% if bt.reasons %}<div class="foot">Refused: {{ bt.reasons | join('; ') }}</div>{% endif %}
+ </div>
+ {% endif %}
+
+ {% if proposal %}
+ <div class="card" style="margin-top:12px">
+  <div class="ch"><h3>Decision · proposal {{ proposal.proposal_id }}</h3>
+   <span class="meta"><span class="st {{ {'waiting': 'p', 'approved': 'f', 'approved_with_edit': 'f', 'rejected': 'r'}.get(proposal.status, 'c') }}">{{ proposal.status | replace('_', ' ') }}</span></span></div>
+  <div class="cb">
+   <div class="pgrid">
+    <div><div class="pl">Variable</div><div class="pv m">{{ proposal.variable_id }}</div></div>
+    <div><div class="pl">Now → proposed</div><div class="pv m">{{ '%g' | format(proposal.current_value) }} → {{ '%g' | format(proposal.new_value) }}</div></div>
+    <div><div class="pl">Allowed range</div><div class="pv m">{{ '%g' | format(proposal.low) }} to {{ '%g' | format(proposal.high) }}</div></div>
+    <div><div class="pl">Largest agent step</div><div class="pv m">{{ '%g' | format(proposal.max_step) }}</div></div>
+    <div><div class="pl">Tier</div><div class="pv m">{{ proposal.tier }}</div></div>
+    <div><div class="pl">Themis · Hold · margin</div><div class="pv m">{{ '%.3f' | format(proposal.themis_score) }} · {{ '%.3f' | format(proposal.hold_score) }} · {{ '%+.3f' | format(proposal.margin) }}</div></div>
+   </div>
+   <div class="desc">{{ proposal.decision_text }}</div>
+   <div class="ev">{% for r in proposal.evidence.records %}<span class="tag b" title="{{ r.text }}">{{ r.id }} · {{ r.type | replace('_', ' ') }} · {{ r.regime | replace('_', ' ') }}</span>{% endfor %}</div>
+   {% if proposal.status == 'waiting' and can_trade %}
+    <form method="post" action="/aideck/decide" class="decide">
+     <input type="hidden" name="proposal_id" value="{{ proposal.proposal_id }}"><input type="hidden" name="agent_run_id" value="{{ run.agent_run_id }}">
+     <textarea name="comment" placeholder="Your comment (stored with the decision and in your research memory)"></textarea>
+     <div class="acts">
+      <button class="btn pri" name="action" value="approve" type="submit">Approve</button>
+      <span class="edit"><input class="inp" name="value" type="number" step="any" min="{{ proposal.low }}" max="{{ proposal.high }}" placeholder="{{ '%g' | format(proposal.new_value) }}">
+       <button class="btn" name="action" value="edit" type="submit">Approve with this value</button></span>
+      <button class="btn dang" name="action" value="reject" type="submit">Reject</button>
+     </div>
+     <div class="legend">Approval creates a new version of your values. It applies to plans made afterwards; open trades are not changed.</div>
+    </form>
+   {% elif proposal.status == 'waiting' %}
+    <div class="legend">Waiting for the owner's decision. You have read-only access.</div>
+   {% else %}
+    <div class="legend">Decided by {{ proposal.decided_by }} on {{ proposal.decided_at | ist('%d %b %Y %H:%M') }}{% if proposal.applied_value is not none %} · applied {{ '%g' | format(proposal.applied_value) }}{% endif %}{% if proposal.memory_record %} · stored in research memory as {{ proposal.memory_record }}{% endif %}{% if proposal.comment %} · “{{ proposal.comment }}”{% endif %}</div>
+   {% endif %}
+  </div>
+ </div>
+ {% endif %}
+
+ <div class="card" style="margin-top:12px">
+  <div class="ch"><h3>Timeline</h3><span class="meta">{{ steps | length }} steps in order · open a step to see what went in and what came out</span></div>
+  <div class="cb"><div class="tl">
+   {% for s in steps %}
+   <div class="step"><div class="ic a-{{ s.agent }}">{{ s.agent[0] | upper }}</div>
+    <details><summary><div class="who">{{ agent_name.get(s.agent, s.agent) }}<span class="role">{{ {'gate': 'check', 'rule': 'rule', 'tool': 'tool call', 'llm': 'model', 'decision': 'decision'}[s.kind] }}</span>
+      <span class="sn">{{ s.name }}</span>
+      {% if s.kind == 'tool' and s.output and s.output.ok is sameas false %}<span class="tag r">{{ s.output.error.code }}</span>{% endif %}
+      {% if s.kind == 'llm' and s.output and s.output.error %}<span class="tag a">not accepted</span>{% endif %}
+      <span class="t">{{ s.seq }} · {{ '%.1f' | format(s.ms / 1000) }}s</span></div></summary>
+     <div class="body">
+      {% if s.kind == 'llm' %}
+       {% if s.output.text %}<div class="react"><b class="k-t">Model's answer</b></div><pre>{{ s.output.text }}</pre>{% endif %}
+       {% if s.output.error %}<div class="react"><b class="k-o">Problem</b> {{ s.output.error }}</div>{% endif %}
+       {% if s.output.tokens %}<div class="tool">{{ s.output.tokens[0] }} tokens in · {{ s.output.tokens[1] }} out · ${{ '%.5f' | format(s.output.cost_usd or 0) }} · {{ s.output.provider }}</div>{% endif %}
+       <details class="inner"><summary>what the model was sent</summary><pre>{% for m in s.input.messages %}[{{ m.role }}]
+{{ m.content }}
+
+{% endfor %}</pre></details>
+      {% else %}
+       <div class="react"><b class="k-a">In</b></div><pre>{{ s.input | pretty }}</pre>
+       <div class="react"><b class="k-o">Out</b></div><pre>{{ s.output | pretty | truncate(6000) }}</pre>
+      {% endif %}
+     </div></details></div>
+   {% endfor %}
+  </div></div>
+ </div>
+{% endif %}
+{% endblock %}

@@ -3,8 +3,10 @@
 Every page works the same way: find the signed-in user from the session cookie (system connection),
 then read that user's data inside user_session, where the database itself enforces what they may see.
 """
+import json
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote_plus
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Form, Request
@@ -12,6 +14,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from mintvyuha.agents import approval
+from mintvyuha.config import AGENTS as AGENT_LIMITS
 from mintvyuha.data.db import connect, user_session
 from mintvyuha.web import auth, queries
 
@@ -41,6 +45,7 @@ def indian(number: float, decimals: int = 0) -> str:
 templates.env.filters["inr"] = lambda n: ("-" if n < 0 else "") + "₹" + indian(abs(n))
 templates.env.filters["signed_inr"] = lambda n: ("+" if n >= 0 else "−") + "₹" + indian(abs(n))
 templates.env.filters["num"] = lambda n, d=2: indian(n, d)
+templates.env.filters["pretty"] = lambda value: json.dumps(value, indent=1, default=str)
 templates.env.filters["ist"] = lambda t, fmt: t.astimezone(IST).strftime(fmt)   # times are shown in IST
 
 
@@ -51,8 +56,10 @@ def signed_in(request: Request) -> dict | None:
 
 def page(request: Request, user: dict, name: str, template: str, **context) -> HTMLResponse:
     now = datetime.now(IST)
+    with user_session(user["user_id"]) as c:               # the badge beside AI Deck in the sidebar (WEB-003)
+        waiting = queries.waiting_proposals(c)
     return templates.TemplateResponse(request, template, {
-        "user": user, "active": name, "can_trade": user["role"] in CAN_TRADE,
+        "user": user, "active": name, "can_trade": user["role"] in CAN_TRADE, "waiting": waiting,
         "clock": now.strftime("%a %d %b · %H:%M IST"), **context})
 
 
@@ -110,6 +117,48 @@ def portfolio(request: Request, tab: str = "holdings", run: int | None = None, o
             "offset": max(0, offset), "page_size": queries.PAGE,
         }
     return page(request, user, "portfolio", "portfolio.html", **context)
+
+
+@app.get("/aideck", response_class=HTMLResponse)
+def aideck(request: Request, id: int | None = None, note: str | None = None):
+    user = signed_in(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    with user_session(user["user_id"]) as c:
+        reviews = queries.agent_runs(c)
+        chosen = queries.agent_run(c, id) if id is not None else None
+        if chosen is None and reviews:
+            chosen = queries.agent_run(c, reviews[0]["agent_run_id"])
+        if chosen is None:
+            return page(request, user, "aideck", "aideck.html", reviews=[], run=None, note=note)
+        steps = queries.agent_steps(c, chosen["agent_run_id"])
+        context = {
+            "reviews": reviews, "run": chosen, "steps": steps, "flow": queries.flow(steps, chosen),
+            "tree": queries.tree(c, chosen["agent_run_id"], chosen["state"]),
+            "proposal": queries.proposal(c, chosen["agent_run_id"]),
+            "figures": queries.deck_figures(c, chosen, steps), "limits": AGENT_LIMITS, "note": note,
+        }
+    return page(request, user, "aideck", "aideck.html", **context)
+
+
+@app.post("/aideck/decide")
+def aideck_decide(request: Request, proposal_id: int = Form(...), agent_run_id: int = Form(...),
+                  action: str = Form(...), comment: str = Form(""), value: str = Form("")):
+    """The owner's decision on a waiting proposal. Hidden from a reviewer on the page and refused here too (WEB-011)."""
+    user = signed_in(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    if user["role"] not in CAN_TRADE:
+        return RedirectResponse(f"/aideck?id={agent_run_id}&note=A+read-only+reviewer+cannot+decide+a+proposal.", status_code=303)
+    try:
+        edited = float(value) if action == "edit" and value.strip() else None
+        with user_session(user["user_id"]) as c:
+            done = approval.decide(c, user["user_id"], proposal_id, action, decided_by=user["username"],
+                                   comment=comment.strip() or None, value=edited)
+        note = f"Proposal {proposal_id}: {done['status'].replace('_', ' ')}."
+    except (approval.DecisionRefused, ValueError) as problem:
+        note = f"Nothing changed: {problem}"
+    return RedirectResponse(f"/aideck?id={agent_run_id}&note={quote_plus(note)}", status_code=303)
 
 
 @app.get("/{name}", response_class=HTMLResponse)

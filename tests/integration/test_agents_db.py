@@ -444,3 +444,54 @@ def test_only_the_owner_can_decide(world, small):
     with pytest.raises(approval.DecisionRefused, match="no proposal"):
         decide(world.other, pid, "approve", decided_by="t_agents_other")
     assert rows(world.owner, "SELECT status FROM usr.proposals WHERE proposal_id = %s", pid)[0][0] == "waiting"
+
+
+# ---- the AI Deck page (FSD AID-001, AID-005, AID-008, AID-010 to AID-012, WEB-011)
+def signed_in_client(username, role):
+    from fastapi.testclient import TestClient
+    from mintvyuha.web import auth
+    from mintvyuha.web.app import app
+    with connect() as conn:
+        conn.execute("UPDATE app.users SET role = %s WHERE username = %s", (role, username))
+        auth.set_password(conn, username, "a long enough password")
+    client = TestClient(app, follow_redirects=False)
+    assert client.post("/login", data={"username": username, "password": "a long enough password"}).status_code == 303
+    return client
+
+
+def test_the_ai_deck_shows_a_review_and_the_owner_decides_from_the_page(world, small):
+    pid = a_waiting_proposal(world)
+    client = signed_in_client(NAMES[0], "trader")
+    page = client.get("/aideck")
+    assert page.status_code == 200
+    for words in ("Flow of review", "Tree of Thought", "regime shift", "swing.target_r → 2.5", "Themis: every option against Hold",
+                  "Backtest of the picked change", f"Decision · proposal {pid}", "Approve with this value", "Timeline",
+                  "tree level 1: diagnoses", "OUT-001"):
+        assert words in page.text, words
+    assert '<span class="tag a b" style="margin-left:auto">1</span>' in page.text           # the waiting badge
+
+    done = client.post("/aideck/decide", data={"proposal_id": pid, "agent_run_id": 1, "action": "approve", "comment": "Go."})
+    assert done.status_code == 303 and "approved" in done.headers["location"]
+    assert rows(world.owner, "SELECT status, decided_by, comment FROM usr.proposals WHERE proposal_id = %s", pid) == \
+        [("approved", NAMES[0], "Go.")]
+    after = client.get("/aideck").text
+    assert "Decided by t_agents_owner" in after and "Approve with this value" not in after
+
+    other = signed_in_client(NAMES[1], "trader")                       # another user's AI Deck shows none of it
+    assert "No agent review has run for this user yet" in other.get("/aideck").text
+
+
+def test_a_reviewer_cannot_decide_and_a_held_review_explains_itself(world, small):
+    pid = a_waiting_proposal(world)
+    reviewer = signed_in_client(NAMES[1], "reviewer_ro")
+    refused = reviewer.post("/aideck/decide", data={"proposal_id": pid, "agent_run_id": 1, "action": "approve"})
+    assert "read-only" in refused.headers["location"]
+    assert rows(world.owner, "SELECT status FROM usr.proposals WHERE proposal_id = %s", pid) == [("waiting",)]
+    with connect() as conn:
+        conn.execute("UPDATE app.users SET role = 'trader' WHERE username = %s", (NAMES[1],))
+
+    script(REGIME, finding(world.trade_ids, pattern="unclear"))
+    held = run_agents(world.owner, "swing", SESSION, world.run)
+    page = signed_in_client(NAMES[0], "trader").get(f"/aideck?id={held['agent_run_id']}").text
+    assert "Why it ended in Hold:" in page and "could not explain" in page and "not reached" in page
+    assert "This review ended before Metis built a tree." in page
