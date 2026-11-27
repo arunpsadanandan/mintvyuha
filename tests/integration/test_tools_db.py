@@ -84,6 +84,7 @@ def test_journal_shows_the_owners_trades_with_a_summary(world):
     (trade,) = out["data"]["trades"]
     assert (trade["symbol"], trade["status"], trade["exit_reason"], trade["strategy_key"]) == ("AAA", "closed", "stop", KEY)
     assert out["data"]["summary"]["closed"] == 1 and out["data"]["summary"]["wins"] == 0
+    assert trade["exit_kind"] in ("initial_stop", "trailed_stop") and trade["exit_kind"] in out["data"]["summary"]["by_exit_kind"]
     assert "sizing" in trade["snapshot"]
 
 
@@ -107,6 +108,14 @@ def test_registry_shows_the_users_current_values_and_no_lock_entries(world):
     by_id = {v["id"]: v for v in out["data"]["variables"]}
     assert by_id["swing.target_r"]["current"] == 2.5 and by_id["swing.target_r"]["default"] == 2.0
     assert "swing.capital" not in by_id and all(v["tier"] != "LOCK" for v in by_id.values())
+    # a review of a stored run sees the values that run traded with, even after the user has moved on
+    with user_session(world.owner) as c:
+        store.new_version(c, world.owner, "swing", "framework", "target_r", 3.0, "later change", "t_tools_owner",
+                          defaults={"target_r": 2.5})
+    latest = call(ctx(world.owner, "metis"), "variable_registry", {"owner": "framework"})["data"]["variables"]
+    of_run = call(ctx(world.owner, "metis", run=world.run), "variable_registry", {"owner": "framework"})["data"]["variables"]
+    assert {v["id"]: v["current"] for v in latest}["swing.target_r"] == 3.0
+    assert {v["id"]: v["current"] for v in of_run}["swing.target_r"] == 2.5
     other = call(ctx(world.other, "metis"), "variable_registry", {"owner": "framework"})
     assert {v["id"]: v for v in other["data"]["variables"]}["swing.target_r"]["current"] == 2.0   # their own: defaults
 

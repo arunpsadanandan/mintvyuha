@@ -96,7 +96,7 @@ JOURNAL_SQL = """
     SELECT p.position_id, pl.strategy_key, p.symbol, p.direction, p.qty, pl.session AS plan_session,
            COALESCE(pl.snapshot->'setup'->>'timeframe', 'any') AS timeframe,
            pl.score::float8 AS score, p.entry_price::float8 AS entry_price, p.entry_ts,
-           p.initial_stop::float8 AS initial_stop, p.risk_per_share::float8 AS risk_per_share,
+           p.initial_stop::float8 AS initial_stop, p.stop::float8 AS final_stop, p.risk_per_share::float8 AS risk_per_share,
            p.exit_price::float8 AS exit_price, p.exit_ts, p.exit_reason, p.sessions_held,
            p.charges::float8 AS charges, p.pnl::float8 AS pnl, p.pnl_r::float8 AS pnl_r, pl.snapshot
     FROM usr.positions p JOIN usr.plans pl USING (plan_id)
@@ -108,6 +108,16 @@ JOURNAL_SQL = """
       AND (%(date_to)s::date IS NULL OR (p.entry_ts AT TIME ZONE 'Asia/Kolkata')::date <= %(date_to)s::date)
     ORDER BY p.entry_ts DESC, p.position_id DESC
 """
+
+
+def exit_kind(t: dict) -> str | None:
+    """How a trade ended, told apart where the plain exit reason cannot: a stop that had already been trailed
+    in the trade's favour is a different event from the initial stop being hit."""
+    if t["exit_reason"] is None:
+        return None
+    if t["exit_reason"] != "stop":
+        return t["exit_reason"]
+    return "trailed_stop" if abs(t["final_stop"] - t["initial_stop"]) > 1e-9 else "initial_stop"
 
 
 def time_window(entry_ts: pd.Timestamp) -> str:
@@ -131,6 +141,7 @@ def trade_journal(ctx: ToolContext, c, a: JournalArgs) -> dict:
         if t["exit_ts"] is not None and t["exit_ts"] > ctx.as_of:      # closed later than the clock: still open then
             t.update(exit_price=None, exit_ts=None, exit_reason=None, pnl=None, pnl_r=None)
         t["status"] = "open" if t["exit_ts"] is None else "closed"
+        t["exit_kind"] = exit_kind(t)
         t["time_window"] = time_window(t["entry_ts"])
         if not a.with_snapshot:
             del t["snapshot"]
@@ -139,12 +150,17 @@ def trade_journal(ctx: ToolContext, c, a: JournalArgs) -> dict:
     closed = [t for t in trades if t["status"] == "closed"]
     wins = [t for t in closed if t["pnl"] > 0]
     by_reason: dict[str, int] = {}
+    by_kind: dict[str, dict] = {}
     for t in closed:
         by_reason[t["exit_reason"]] = by_reason.get(t["exit_reason"], 0) + 1
+        k = by_kind.setdefault(t["exit_kind"], {"trades": 0, "total_r": 0.0})
+        k["trades"], k["total_r"] = k["trades"] + 1, k["total_r"] + t["pnl_r"]
+    by_kind = {name: {"trades": k["trades"], "average_r": round(k["total_r"] / k["trades"], 3)} for name, k in by_kind.items()}
     summary = {"trades": len(trades), "open": len(trades) - len(closed), "closed": len(closed), "wins": len(wins),
                "win_rate_pct": round(100 * len(wins) / len(closed), 1) if closed else None,
                "average_r": round(sum(t["pnl_r"] for t in closed) / len(closed), 3) if closed else None,
-               "net_pnl": round(sum(t["pnl"] for t in closed), 2), "by_exit_reason": by_reason}
+               "net_pnl": round(sum(t["pnl"] for t in closed), 2), "by_exit_reason": by_reason,
+               "by_exit_kind": by_kind}
     return {"as_of": ctx.as_of, "summary": summary, "trades": trades[:a.limit], "more_not_shown": max(0, len(trades) - a.limit)}
 
 
@@ -185,13 +201,29 @@ def _latest(c, table: str, column: str, user_id: int, horizon: str, strategy_key
     return row[0] if row else {}
 
 
+def _values_in_force(ctx: ToolContext, c) -> tuple[str | None, dict, dict]:
+    """(strategy key, its values, the horizon's values) used by the run under review; (None, {}, {}) with no such run.
+    A review judges a run by the values that run actually traded with, not by whatever is newest today."""
+    row = c.execute(
+        "SELECT r.strategy_key, sv.param_values, hv.setting_values FROM usr.runs r "
+        "JOIN usr.strategy_versions sv ON sv.version_id = r.strategy_version_id "
+        "JOIN usr.horizon_versions hv ON hv.version_id = r.horizon_version_id "
+        "WHERE r.user_id = %s AND r.run_id = %s", (ctx.user_id, ctx.source_run_id)).fetchone()
+    return row if row else (None, {}, {})
+
+
 def _user_registry(ctx: ToolContext, c):
     strategy_registry.load_plugins()
+    run_strategy, run_params, run_settings = _values_in_force(ctx, c) if ctx.source_run_id is not None else (None, {}, {})
     published = {r[0] for r in c.execute("SELECT strategy_key FROM app.strategy_catalog WHERE status = 'published'")}
-    strategies = {key: (strategy_registry.get(key),
-                        _latest(c, "usr.strategy_versions", "param_values", ctx.user_id, ctx.horizon, key))
-                  for key in strategy_registry.keys() if key in published}
-    settings = _latest(c, "usr.horizon_versions", "setting_values", ctx.user_id, ctx.horizon)
+    strategies = {}
+    for key in strategy_registry.keys():
+        if key in published:
+            values = run_params if key == run_strategy else _latest(c, "usr.strategy_versions", "param_values",
+                                                                    ctx.user_id, ctx.horizon, key)
+            strategies[key] = (strategy_registry.get(key), values)
+    settings = run_settings if run_strategy is not None else _latest(c, "usr.horizon_versions", "setting_values",
+                                                                    ctx.user_id, ctx.horizon)
     return build_registry(ctx.horizon, settings, strategies), settings
 
 

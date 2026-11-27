@@ -151,3 +151,10 @@ def test_only_the_key_is_required_whatever_the_service(monkeypatch):
     monkeypatch.setattr(llm, "LLM_API_KEY", "")
     with pytest.raises(llm.LLMFailed, match="LLM_API_KEY"):
         llm.check_setup()
+
+
+def test_a_trailed_stop_is_told_apart_from_the_initial_stop():
+    from mintvyuha.tools.readers import exit_kind
+    base = {"exit_reason": "stop", "initial_stop": 98.0, "final_stop": 98.0}
+    assert exit_kind(base) == "initial_stop" and exit_kind({**base, "final_stop": 99.5}) == "trailed_stop"
+    assert exit_kind({**base, "exit_reason": "target"}) == "target" and exit_kind({**base, "exit_reason": None}) is None

@@ -183,7 +183,8 @@ Rules for every answer:
 
 LEVEL1 = COMMON + """
 TASK: list up to 4 possible diagnoses for the slice. You MUST include regime_shift and random_variance.
-Other useful names: stop_too_tight, threshold_too_low, market_event, data_fault.
+Other useful names: stop_too_tight, trailing_stop_too_tight, threshold_too_low, market_event, data_fault.
+A value that differs from its default is worth a diagnosis of its own when the records about it fit the losses.
 {"diagnoses": [{"name": "<snake_case>", "claim": "...", "evidence": ["<ID>", ...], "reasoning": "...", "score": 0.0}]}"""
 
 LEVEL2 = COMMON + """
@@ -202,7 +203,10 @@ def run_metis(run: AgentRun, regime: dict, review: dict) -> dict:
     records = retrieve(run, retrieval_plan(finding, regime["regime"], variables))
     known = set(records)
     run.log("metis", "rule", "retrieval", {"queries": 3 + len(variables)}, {"records": sorted(known)})
+    moved = [f"{v['id']} is {v['current']:g} (default {v['default']:g})" for v in variables
+             if isinstance(v["current"], (int, float)) and v["current"] != v["default"]]
     case = (f"FLAGGED SLICE: {json.dumps(card)}\nREVIEWER'S FINDING: {json.dumps(finding)}\n"
+            f"VALUES THIS RUN TRADED WITH THAT DIFFER FROM THEIR DEFAULT: {'; '.join(moved) or 'none'}\n"
             f"MARKET REGIME: {regime['regime']} - {regime['summary']}\nRECORDS:\n{cite(records)}")
 
     level1 = run.ask("metis", "tree level 1: diagnoses", LEVEL1, [{"role": "user", "content": case}], Level1)
@@ -211,7 +215,8 @@ def run_metis(run: AgentRun, regime: dict, review: dict) -> dict:
     if not kept:
         raise HoldWithTree("Metis: no diagnosis is supported by a retrieved record", {"records": sorted(known), "nodes": nodes})
 
-    allowed = [{k: v[k] for k in ("id", "label", "unit", "tier", "current", "low", "high", "max_step")} for v in variables]
+    allowed = [{k: v[k] for k in ("id", "label", "unit", "tier", "current", "default", "low", "high", "max_step")}
+               for v in variables]
     level2 = run.ask("metis", "tree level 2: changes", LEVEL2, [{"role": "user", "content":
                      f"{case}\nSURVIVING DIAGNOSES: {json.dumps([{k: d[k] for k in ('name', 'claim', 'score')} for d in kept])}\n"
                      f"ALLOWED VARIABLES: {json.dumps(allowed)}"}], Level2)

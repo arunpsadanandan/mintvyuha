@@ -103,7 +103,10 @@ Diagnose in this fixed order and stop at the first that explains the losses:
   1 data_fault    prices that cannot be real (already excluded trades are listed for you)
   2 market_event  losses bunched on a few dates or in stocks with news
   3 regime        losses explained by the market regime Argus reported
-  4 threshold     losses spread evenly, pointing at a rule value such as score, stop distance or target
+  4 threshold     losses spread evenly, pointing at a rule value such as score, stop distance, trailing stop or target
+exit_kind tells how each trade ended: initial_stop (the first stop was hit, about -1R), trailed_stop (the stop had
+already been moved in the trade's favour before it was hit), target, or max_holding. Look at the mix before concluding:
+many trailed_stop exits with small results say something different from many initial_stop exits.
 Use "unclear" when the evidence does not support any of these. Do not guess.
 
 Rules:
@@ -126,11 +129,16 @@ def review(run: AgentRun, card: dict, slice_trades: list[dict], faults: list[dic
     max_steps = AGENTS["clio_max_steps"]
     system = SYSTEM.replace("MAX_STEPS", str(max_steps)) + json.dumps(describe("clio", read_only=True), indent=1)
     compact = [{k: t[k] for k in ("position_id", "symbol", "entry_ts", "time_window", "score", "entry_price",
-                                  "initial_stop", "exit_reason", "sessions_held", "pnl_r")} for t in slice_trades]
+                                  "initial_stop", "exit_kind", "sessions_held", "pnl_r")} for t in slice_trades]
+    kinds: dict[str, list[float]] = {}
+    for t in slice_trades:
+        kinds.setdefault(t["exit_kind"], []).append(t["pnl_r"])
+    exits = {k: {"trades": len(v), "average_r": round(sum(v) / len(v), 3)} for k, v in kinds.items()}
     messages = [{"role": "user", "content":
                  f"FLAGGED SLICE: {json.dumps(card)}\n"
                  f"REGIME (from Argus): {regime['regime']} - {regime['summary']}\n"
                  f"TRADES ALREADY EXCLUDED AS DATA FAULTS: {json.dumps(faults)}\n"
+                 f"HOW THE SLICE'S TRADES ENDED: {json.dumps(exits)}\n"
                  f"SLICE TRADES ({len(compact)}): {json.dumps(compact, default=str)}"}]
     real_ids = {t["position_id"] for t in slice_trades}
     for n in range(1, max_steps + 1):
