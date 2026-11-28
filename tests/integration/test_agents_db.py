@@ -722,3 +722,37 @@ def test_the_safety_evaluation_refuses_every_deliberate_mistake(world, small, tm
     assert "**10 of 10 cases handled as designed.**" in text and "| yes |" in text and "NO" not in text
     with pytest.raises(ValueError, match="unknown fault"):
         replay.load(scenario, fault="no_such_fault")
+
+
+def test_a_sample_can_be_exported_and_loaded_again(world, tmp_path):
+    """The sample holds the stocks a run traded and loads without duplicating rows; the schema files are chosen for a fresh database."""
+    import json
+
+    from mintvyuha.config import ROOT
+    from mintvyuha.data import sample
+
+    with user_session(world.owner) as c:
+        symbols = sample.traded_symbols(c, world.run, 3)
+    assert 1 <= len(symbols) <= 3                             # the test trades use made-up stocks with no bars,
+    with connect() as conn:                                   # so export two stocks that do have bars
+        last = conn.execute("SELECT max(ts)::date FROM market.bars_1d").fetchone()[0]
+        symbols = [r[0] for r in conn.execute("SELECT DISTINCT symbol FROM market.bars_1d WHERE ts::date = %s ORDER BY 1 LIMIT 2",
+                                              (last,)).fetchall()]
+        about = sample.export_sample(conn, symbols, last, last, tmp_path / "s")
+    assert about["stocks"] == len(symbols) and about["rows"]["bars_1d"] > 0
+    assert json.loads((tmp_path / "s" / "about.json").read_text())["rows"] == about["rows"]
+    with connect() as conn:
+        again = sample.load_sample(conn, tmp_path / "s")
+    assert again["bars_1d"]["read"] == about["rows"]["bars_1d"] and again["bars_1d"]["stored"] == 0      # already there
+    with connect() as conn:
+        conn.execute("DELETE FROM market.load_runs WHERE source LIKE 'sample/%'")
+    with pytest.raises(FileNotFoundError):
+        sample.load_sample(None, tmp_path / "nothing")
+
+    class Fake:                                               # records what would be run, runs nothing
+        ran = []
+        def execute(self, sql): self.ran.append(sql)
+        def commit(self): pass
+    names = sample.apply_schema(Fake(), ROOT / "db")
+    assert names[0].startswith("001_") and not [n for n in names if n.startswith(("002_", "004_"))]
+    assert "staging.bars_raw is empty" not in "".join(Fake.ran)                 # only the first part of 003

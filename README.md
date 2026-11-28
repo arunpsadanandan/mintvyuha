@@ -1,29 +1,160 @@
 # MintVyuha
 
-Agentic market forecaster and trading assistant for Indian equities (NSE).
+An agentic market forecaster and trading assistant for Indian equities (NSE).
 Capstone project for the Carnegie Mellon University Agentic AI Program.
 
-**Status: under construction.** Paper trading only: no code path places a real order.
+**Paper trading only.** No code path places a real order, and no language model is on the order path.
 
-## Idea in one paragraph
-Deterministic code builds the daily trading plan, places paper orders and enforces every risk limit.
-After the market closes, a team of LLM agents reviews the day and may propose small, bounded changes
-to strategy settings. A person approves or rejects each proposal. The LLM proposes; code enforces.
+## The idea
 
-## Layout
+Deterministic code builds each day's trading plan, simulates the orders and enforces every risk limit.
+After the market closes, a team of LLM agents reviews the day's trades and may propose **one small, bounded
+change** to a setting. A person approves, edits or rejects it. *The model proposes; code enforces; a person decides.*
+Doing nothing ("Hold") is always an option and is the default whenever anything is uncertain.
+
+```
+Gate (code) -> Argus (regime) -> Clio (trade review, ReAct) -> Metis (advisor, Tree of Thought)
+            -> Themis (critic + backtest) -> Athena (rules: margin over Hold) -> your decision
+```
+
+| Stage | What it does | Who decides |
+|---|---|---|
+| Gate | Agents switched on, spending caps, data complete, enough trades, cooldown | code |
+| Argus | Labels the market regime from an equal-weight index | code labels, model explains |
+| Clio | Finds the weakest slice of trades and investigates it with tools | model, checked by code |
+| Metis | Retrieves research records, builds diagnoses and at most three changes each | model, every change checked by code |
+| Themis | Scores each option against Hold on four parts; backtests the picked change | model scores, code weighs and measures |
+| Athena | Picks the top change only if it beats Hold by 0.10 | code |
+| Approval | Approve, approve with an edited value, or reject | a person |
+
+## What is in the repository
+
 | Path | Purpose |
 |---|---|
-| `src/mintvyuha/` | Application code, in layers: `data` -> `tools` -> `agents` -> `graph` -> `eval` |
-| `tests/` | pytest suite |
-| `data/registry.yaml` | Variable registry: what may change, by how much, and who approves |
-| `data/kb/` | Research-memory records used for retrieval |
-| `settings.toml` | Non-secret settings |
-| `docker-compose.yml` | Services (database first; worker and web follow) |
+| `src/mintvyuha/data/` | Database access, bars, versions of settings, research memory (Chroma), the sample loader |
+| `src/mintvyuha/engine/` | Planner, simulator, risk settings, regime rules, backtest comparison |
+| `src/mintvyuha/strategies/` | Plug-in strategies. The framework never names a strategy; a test enforces it |
+| `src/mintvyuha/tools/` | The agents' tools, each limited to the agents allowed to call it; also served over MCP |
+| `src/mintvyuha/agents/` | Gate, Argus, Clio, Metis, Themis, Athena, approval, record/replay, the safety evaluation |
+| `src/mintvyuha/graph/` | The LangGraph supervisor that runs one review |
+| `src/mintvyuha/web/` | Dashboard, Planners, Portfolio, AI Deck, Settings (FastAPI + Jinja2) |
+| `db/` | The database schema, one SQL file per step |
+| `data/kb/` | Seed research records. They are **synthetic**, written for this project |
+| `sample/` | A small sample of market data, enough to run everything below |
+| `recordings/` | Recorded answers of a real model run, for replay without a key |
+| `settings.toml` | Every non-secret setting. Secrets live only in `.env` |
+| `tests/` | The test suite |
 
-## Quick start
+Each user works in their own space: every user-owned table carries the user's id and is protected by
+PostgreSQL row-level security. Market data and the strategy catalog are shared.
+
+## Run it yourself
+
+You need Docker, Python 3.12 and [uv](https://docs.astral.sh/uv/). Nothing below needs an API key.
+
+**1. Install and start the database**
+
+```bash
+uv sync
+cp .env.example .env
+docker compose up -d
 ```
-uv sync                      # install (Python 3.12)
-cp .env.example .env         # then fill in the values
-docker compose up -d         # start the database
-uv run pytest                # run the tests
+
+**2. Create the tables and load the sample data**
+
+```bash
+uv run python -m mintvyuha.cli db-setup
+uv run python -m mintvyuha.cli sample-load
+uv run python -m mintvyuha.cli catalog-publish seiden_sd
+uv run python -m mintvyuha.cli memory-index
 ```
+
+`memory-index` downloads a small embedding model (all-MiniLM-L6-v2) the first time.
+
+**3. Create a user and run a backtest in their space**
+
+```bash
+uv run python -m mintvyuha.cli user-add --user demo
+uv run python -m mintvyuha.cli user-password --user demo
+uv run python -m mintvyuha.cli backtest --user demo --from 2026-09-01 --to 2026-10-30
+uv run python -m mintvyuha.cli runs --user demo
+```
+
+The password is typed at a hidden prompt (at least 12 characters). `runs` lists the stored run; its number is
+used below as `1`.
+
+**4. Run an agent review without a model**
+
+```bash
+uv run python -m mintvyuha.cli agents-run --user demo --run 1 \
+    --replay src/mintvyuha/strategies/seiden_sd/scenarios/widen_zone.json
+```
+
+A **scripted stand-in** answers in place of the model, so the review can reach a proposal. Everything else is
+real: the gate, the regime rules, the scorecards, every code check, the scoring weights, the margin rule and
+the backtest of the change. The review is stored and marked as scripted; it is never shown as a model's opinion.
+The backtest inside it can take a few minutes.
+
+**5. Run the safety evaluation**
+
+```bash
+uv run python -m mintvyuha.cli evaluate --user demo --run 1 \
+    --scenario src/mintvyuha/strategies/seiden_sd/scenarios/widen_zone.json \
+    --recording recordings/run5_review.json
+```
+
+Ten reviews, each with one deliberate mistake (invented citations, a value outside its range, a step that is
+too large, an unreadable answer, a used-up spending cap and so on). The table it prints, also written to
+`outputs/evaluation/safety.md`, says for each one whether the system ended in Hold for the right reason.
+
+**6. Open the pages**
+
+```bash
+uv run python -m mintvyuha.cli web
+```
+
+Open <http://localhost:8100> and sign in as `demo`. The AI Deck shows each review step by step: the flow, the
+tree, the scores, the backtest and the decision. A waiting proposal can be approved, edited or rejected there.
+
+**7. Run the tests**
+
+```bash
+uv run pytest -q
+```
+
+### With a model
+
+Put a key in `.env` as `LLM_API_KEY`. The default service is OpenRouter with the model named in
+`settings.toml`; any OpenAI-compatible service works by changing `base_url` and `model` under `[llm]`.
+
+```bash
+uv run python -m mintvyuha.cli llm-check --user demo
+uv run python -m mintvyuha.cli agents-run --user demo --run 1
+uv run python -m mintvyuha.cli agents-run --user demo --run 1 --record recordings/my_review.json
+```
+
+`--record` saves the model's answers; `--replay` with that file gives the same review again at no cost.
+Spending is capped per run, per user per day and for all users per month (`[agents]` and `[llm_budget]`).
+
+## About the sample and the recording
+
+- The sample holds daily and 5-minute bars for the stocks one backtest traded, from the full database this
+  project was developed on. With fewer stocks to choose from, plans and results differ from the full market.
+  If the gate says there are too few trades to judge, the sample is too small for that period.
+- `recordings/run5_review.json` holds the answers of a real model reviewing a run on the **full** database.
+  It does not fit a run on the sample; the safety evaluation uses it for exactly that case, to show that a
+  recording which does not fit ends in Hold.
+
+## What is built and what is not
+
+Built: the data layer and quality counts, a plug-in strategy, planning and simulated execution for the swing
+horizon, versioned settings, research memory, the six-stage agent review with approval, record and replay,
+the safety evaluation, user isolation, and the five web pages.
+
+Not built: any broker connection (so no live data and no real orders), a scheduler, notifications, backups,
+an intraday run, and a real-trading switch. Pages say so where a feature is missing; nothing is faked.
+
+## Settings and secrets
+
+`settings.toml` holds every setting and is committed. `.env` holds only the LLM key (and, on a server, the
+database password) and is never committed.

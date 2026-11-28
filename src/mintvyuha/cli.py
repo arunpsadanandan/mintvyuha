@@ -1,5 +1,9 @@
 """Command line (FSD CFG-009, RPL-014).  Run:  python -m mintvyuha.cli <command> ...
 
+  db-setup                                 create every table in an empty database (the SQL files in db/)
+  sample-load [--dir sample]               load the sample market data that comes with the repository
+  sample-export --user U --run N           write a sample from the stocks a stored run traded (needs the full data)
+  user-add --user U [--role trader]        admin: create a user; then user-password --user U
   catalog-publish KEY                      admin: put a registered strategy in the catalog
   backtest --user U --from D --to D        run a backtest in that user's space and store it
   runs --user U                            list that user's stored runs
@@ -86,6 +90,50 @@ def cmd_runs(args) -> None:
     for r in rows:
         print(f"{r[0]:<4} {r[1]:<9} {r[2]:<8} {r[3]:<13} {r[4]}  {r[5]}  {r[6] or '-':>6}  {r[7] or '-':>5}  "
               f"{r[8] or '-':>5}  {r[9] or '-':>9}")
+
+
+def cmd_db_setup(args) -> None:
+    """Create every table in an empty database, from the SQL files in db/."""
+    from mintvyuha.config import ROOT
+    from mintvyuha.data import sample
+    with connect() as conn:
+        for name in sample.apply_schema(conn, ROOT / "db"):
+            print(f"applied {name}")
+    print("the database is ready; next: sample-load")
+
+
+def cmd_sample_export(args) -> None:
+    """Write a sample of the market data: the stocks one stored run traded, with the bars that run needs."""
+    from mintvyuha.data import sample
+    with connect() as conn:
+        user_id = store.user_id_for(conn, args.user)
+    with user_session(user_id) as c:
+        row = c.execute("SELECT date_from, date_to FROM usr.runs WHERE run_id = %s", (args.run,)).fetchone()
+        if row is None:
+            raise SystemExit(f"{args.user} has no run {args.run}")
+        symbols = sample.traded_symbols(c, args.run, args.stocks)
+    with connect() as conn:
+        about = sample.export_sample(conn, symbols, row[0], row[1], args.out)
+    print(json.dumps(about, indent=1))
+    print(f"written to {args.out}/")
+
+
+def cmd_sample_load(args) -> None:
+    from mintvyuha.data import sample
+    with connect() as conn:
+        counts = sample.load_sample(conn, args.dir)
+    for name, c in counts.items():
+        print(f"{name:18} {c['read']:>9,} rows read  {c['stored']:>9,} stored")
+
+
+def cmd_user_add(args) -> None:
+    """admin: create a user with no password yet; set one with user-password."""
+    with connect() as conn:
+        if conn.execute("SELECT 1 FROM app.users WHERE username = %s", (args.user,)).fetchone():
+            raise SystemExit(f"nothing changed: {args.user} already exists")
+        conn.execute("INSERT INTO app.users (username, display_name, role) VALUES (%s, %s, %s)", (args.user, args.user, args.role))
+        conn.execute("INSERT INTO app.audit_log (actor, event) VALUES ('command line', %s)", (f"user {args.user} created as {args.role}",))
+    print(f"user {args.user} created as {args.role}; set a password with: user-password --user {args.user}")
 
 
 def cmd_user_password(args) -> None:
@@ -348,6 +396,25 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("runs", help="list a user's stored runs")
     p.add_argument("--user", required=True)
     p.set_defaults(func=cmd_runs)
+
+    p = sub.add_parser("db-setup", help="create every table in an empty database")
+    p.set_defaults(func=cmd_db_setup)
+
+    p = sub.add_parser("sample-export", help="write a sample of the market data from the stocks a stored run traded")
+    p.add_argument("--user", required=True)
+    p.add_argument("--run", type=int, required=True)
+    p.add_argument("--stocks", type=int, default=100, help="how many stocks, most-traded first (default 100)")
+    p.add_argument("--out", default="sample")
+    p.set_defaults(func=cmd_sample_export)
+
+    p = sub.add_parser("sample-load", help="load the sample market data")
+    p.add_argument("--dir", default="sample")
+    p.set_defaults(func=cmd_sample_load)
+
+    p = sub.add_parser("user-add", help="admin: create a user")
+    p.add_argument("--user", required=True)
+    p.add_argument("--role", default="trader", choices=["admin", "trader", "reviewer_ro"])
+    p.set_defaults(func=cmd_user_add)
 
     p = sub.add_parser("user-password", help="admin: set a user's password")
     p.add_argument("--user", required=True)
