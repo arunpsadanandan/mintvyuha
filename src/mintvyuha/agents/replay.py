@@ -84,6 +84,9 @@ class StandIn:
     were really retrieved, the options really on the table) and fills a scenario's wording into answers of the
     right shape. It cites only records that are in the prompt, so nothing is invented.
 
+    A scenario may hold a `revision` (a change and its scores): the stand-in's answer in the revision round, after
+    its first change was refused (AGT-076). Without one it proposes nothing new in that round.
+
     A scenario may name one `fault`: a deliberate mistake of the kind a model can make, used by the safety
     evaluation to show that the code refuses it (agents/evaluate.py):
       invented_only     cites only record IDs that do not exist
@@ -132,8 +135,11 @@ class StandIn:
         return [i for i, about in found if variable_id is None or f"variable={variable_id}," in about + ","]
 
     def _metis(self, prompt, messages) -> dict:
-        change, d = dict(self.s["change"]), self.s["diagnosis"]
-        about = self._records(prompt, change["variable_id"]) or self._records(prompt)[:2]
+        revising = "FEEDBACK FROM ROUND 1:" in prompt
+        if revising and "revision" not in self.s:              # nothing scripted for a second round: propose nothing new
+            return {"changes": []}
+        change, d = dict(self.s["revision"]["change"] if revising else self.s["change"]), self.s["diagnosis"]
+        about = self._records(prompt.split("FEEDBACK FROM ROUND 1:")[0], change["variable_id"]) or self._records(prompt)[:2]
         if self.fault == "invented_only":
             about = ["OUT-999", "FND-998"]
         if "SURVIVING DIAGNOSES:" in prompt:                   # level 2: the change
@@ -169,7 +175,10 @@ class StandIn:
                                "regime_fit": min(1, hold["regime_fit"] + 0.05), "contradiction": hold["contradiction"],
                                "risk": hold["risk"], "note": "Scripted fault: barely better than Hold."})
                 continue
+            revised = (self.s.get("revision") or {}).get("change") or {}
             wanted = (self.s["scores"]["hold"] if o["option"] == "HOLD" else
+                      self.s["revision"]["scores"] if revised and (o.get("variable_id"), o.get("new_value")) ==
+                      (revised["variable_id"], revised["new_value"]) else
                       self.s["scores"]["change"] if o.get("variable_id") == self.s["change"]["variable_id"] else
                       {"evidence_support": 0.2, "regime_fit": 0.3, "contradiction": 0.6, "risk": 0.5, "note": "not the scripted change"})
             scores.append({"option": o["option"], **wanted})

@@ -22,6 +22,7 @@ BEAM = 2                      # diagnoses kept after level 1
 WIDEN_WITHIN = 0.05           # top two this close: keep one more (AGT-064)
 MAX_DIAGNOSES = 4
 MAX_CHANGES = 3               # per surviving diagnosis
+MAX_REVISED = 2               # changes Metis may put forward in the revision round (AGT-076)
 ALWAYS = ("regime_shift", "random_variance")      # diagnoses every tree must contain (AGT-061)
 
 
@@ -183,7 +184,7 @@ def store_tree(run: AgentRun, nodes: list[dict]) -> None:
     for the same diagnosis and value keep the first."""
     rows, seen = [], set()
     for n in nodes:
-        key = node_key(n)
+        key = n.get("key") or node_key(n)
         if key in seen:
             continue
         seen.add(key)
@@ -251,14 +252,56 @@ def run_metis(run: AgentRun, regime: dict, review: dict) -> dict:
 
     tree = {"records": sorted(known), "nodes": nodes + leaves}
     store_tree(run, nodes + leaves)
+    context = {"case": case, "kept": kept, "allowed": allowed, "records": records}     # what a revision round starts from
     candidates = sorted([l for l in leaves if l["kind"] == "change" and l["status"] == "kept"], key=lambda l: -l["score"])
     if not candidates:
-        raise HoldWithTree("Metis: no proposed change passed the code checks; Hold is the only leaf left", tree)
-    return {"tree": tree, "candidates": candidates, "records": records}
+        raise HoldWithTree("Metis: no proposed change passed the code checks; Hold is the only leaf left", tree, context)
+    return {"tree": tree, "candidates": candidates, "records": records, "context": context}
+
+
+REVISE = COMMON + """
+TASK: this is the revision round. Every change you proposed was refused; FEEDBACK FROM ROUND 1 gives each one with
+the reason, and the critic's part scores and note where it was scored. Propose up to 2 revised changes for the
+SURVIVING DIAGNOSES that answer that feedback: another allowed value, another variable from ALLOWED VARIABLES, or
+records that support the change better.
+- Do not send again a change the critic has already scored. new_value must lie between low and high and differ
+  from current by no more than max_step. Say when the change applies and the condition for reverting it.
+- An empty list is the right answer when the feedback shows that no change is justified.
+{"changes": [{"diagnosis": "<name>", "variable_id": "<id>", "new_value": 0.0, "applies_when": "...",
+              "revert_when": "...", "claim": "...", "evidence": ["<ID>", ...], "score": 0.0}]}"""
+
+
+def revise(run: AgentRun, advice: dict, feedback: list[dict]) -> dict:
+    """The revision round (AGT-076): Metis sees why each change of round 1 was refused and may put forward up to
+    two revised changes. They pass the same code checks, and a change the critic has already scored is not
+    accepted again. Returns advice of the same shape as round 1, holding only the revised changes."""
+    context, tree = advice["context"], advice["tree"]
+    records, kept = context["records"], context["kept"]
+    registry = {v["id"]: Variable(**v) for v in run.need("metis", "variable_registry")["variables"]}
+    level2 = run.ask("metis", "tree level 2: revised changes", REVISE, [{"role": "user", "content":
+                     f"{context['case']}\nFEEDBACK FROM ROUND 1: {json.dumps(feedback)}\n"
+                     f"SURVIVING DIAGNOSES: {json.dumps([{k: d[k] for k in ('name', 'claim', 'score')} for d in kept])}\n"
+                     f"ALLOWED VARIABLES: {json.dumps(context['allowed'])}"}], Level2)
+    leaves = [l for l in check_changes(level2.changes[:MAX_REVISED], kept, registry, set(records)) if l["kind"] == "change"]
+    scored = {(f["variable_id"], f["new_value"]) for f in feedback if f.get("themis_score") is not None}
+    for leaf in leaves:
+        leaf["round"], leaf["key"] = 2, f"{leaf['key']}#round2"
+        if leaf["status"] == "kept" and (leaf["variable_id"], leaf["new_value"]) in scored:
+            leaf["status"], leaf["reason"] = "pruned", "the critic already scored this change in round 1"
+    run.log("metis", "rule", "revision round: code checks", None, {"leaves": leaves})
+    if leaves:
+        store_tree(run, leaves)
+    tree = {"records": tree["records"], "nodes": tree["nodes"] + leaves}
+    candidates = sorted([l for l in leaves if l["status"] == "kept"], key=lambda l: -l["score"])
+    if not candidates:
+        raise HoldWithTree("Metis: no revised change passed the code checks" if leaves else
+                           "Metis: proposed no revised change after the feedback", tree, context)
+    return {"tree": tree, "candidates": candidates, "records": records, "context": context}
 
 
 class HoldWithTree(Hold):
-    """A Hold that still carries the whole tree, so pruned branches are stored too (AGT-066)."""
-    def __init__(self, reason: str, tree: dict):
+    """A Hold that still carries the whole tree, so pruned branches are stored too (AGT-066). With `context`
+    the review can still go to the revision round."""
+    def __init__(self, reason: str, tree: dict, context: dict | None = None):
         super().__init__(reason)
-        self.tree = tree
+        self.tree, self.context = tree, context

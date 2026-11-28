@@ -189,6 +189,8 @@ L2 = ('{"changes": [{"diagnosis": "regime_shift", "variable_id": "swing.target_r
       '"new_value": 3.5, "applies_when": "always", "revert_when": "never", "claim": "go further", "evidence": ["OUT-001"], "score": 0.9}]}')
 
 
+NOTHING_NEW = '{"changes": []}'          # Metis's answer in the revision round when it has nothing better
+
 VERDICT = ('{"scores": [{"option": "C1", "evidence_support": 0.8, "regime_fit": 0.8, "contradiction": 0.1, "risk": 0.3, '
            '"note": "supported"}, {"option": "hold", "evidence_support": 0.3, "regime_fit": 0.5, "contradiction": 0.5, '
            '"risk": 0.2, "note": "weak"}]}')            # C1 scores 0.80, Hold 0.49
@@ -351,9 +353,10 @@ def test_a_model_that_does_not_answer_ends_in_hold_and_the_failed_call_is_record
 
 def test_when_no_change_passes_the_checks_the_run_holds_and_keeps_the_tree(world, small):
     only_bad = L2.replace('"new_value": 2.5', '"new_value": 2.0')          # first change now equals the current value
-    script(REGIME, finding(world.trade_ids), L1, only_bad)
+    script(REGIME, finding(world.trade_ids), L1, only_bad, NOTHING_NEW)
     out = run_agents(world.owner, "swing", SESSION, world.run)
     assert out["result"] == "hold" and "no proposed change passed the code checks" in out["reason"]
+    assert out["reason"].startswith("Metis: proposed no revised change after the feedback; round 1 ended: ")
     (state,) = rows(world.owner, "SELECT state FROM usr.agent_runs WHERE agent_run_id = %s", out["agent_run_id"])[0]
     assert state["candidates"] == [] and len(state["tree"]["nodes"]) >= 5 and state["finding"]["pattern"] == "threshold"
 
@@ -361,7 +364,7 @@ def test_when_no_change_passes_the_checks_the_run_holds_and_keeps_the_tree(world
 def test_a_change_that_does_not_beat_hold_by_the_margin_ends_in_hold(world, small):
     close = VERDICT.replace('"evidence_support": 0.3, "regime_fit": 0.5, "contradiction": 0.5',
                             '"evidence_support": 0.8, "regime_fit": 0.8, "contradiction": 0.2')      # Hold now 0.80
-    script(REGIME, finding(world.trade_ids), L1, L2, close)
+    script(REGIME, finding(world.trade_ids), L1, L2, close, NOTHING_NEW)
     out = run_agents(world.owner, "swing", SESSION, world.run)
     assert out["result"] == "hold" and "below the 0.1 needed" in out["reason"]
     assert rows(world.owner, "SELECT count(*) FROM usr.proposals WHERE agent_run_id = %s", out["agent_run_id"])[0][0] == 0
@@ -370,9 +373,42 @@ def test_a_change_that_does_not_beat_hold_by_the_margin_ends_in_hold(world, smal
 def test_when_themis_scores_every_change_below_half_the_run_holds(world, small):
     harsh = VERDICT.replace('"option": "C1", "evidence_support": 0.8, "regime_fit": 0.8, "contradiction": 0.1',
                             '"option": "C1", "evidence_support": 0.2, "regime_fit": 0.2, "contradiction": 0.9')
-    script(REGIME, finding(world.trade_ids), L1, L2, harsh)
+    script(REGIME, finding(world.trade_ids), L1, L2, harsh, NOTHING_NEW)
     out = run_agents(world.owner, "swing", SESSION, world.run)
     assert out["result"] == "hold" and "no change scored 0.5 or more" in out["reason"]
+
+
+def test_refused_changes_go_back_to_metis_once_and_a_revised_change_can_become_the_proposal(world, small):
+    """AGT-076: round 1 fails the code checks, the reasons go to Metis, and the revised change is scored and sent."""
+    only_bad = L2.replace('"new_value": 2.5', '"new_value": 2.0')
+    script(REGIME, finding(world.trade_ids), L1, only_bad, L2, VERDICT)
+    out = run_agents(world.owner, "swing", SESSION, world.run)
+    assert out["result"] == "proposal" and out["llm_calls"] == 6
+    (state,) = rows(world.owner, "SELECT state FROM usr.agent_runs WHERE agent_run_id = %s", out["agent_run_id"])[0]
+    assert state["rounds"] == 2 and state["proposal"]["new_value"] == 2.5
+    told = state["first_round"]["feedback"]
+    assert {f["refused_by"] for f in told} == {"code checks"} and any("current value" in f["reason"] for f in told)
+    assert "no proposed change passed the code checks" in state["first_round"]["hold"]
+    asked = rows(world.owner, "SELECT input FROM usr.agent_steps WHERE agent_run_id = %s AND name = %s",
+                 out["agent_run_id"], "tree level 2: revised changes")[0][0]
+    assert "FEEDBACK FROM ROUND 1" in asked["messages"][-1]["content"]
+    revised = [n for n in state["tree"]["nodes"] if n.get("round") == 2]
+    assert [n["status"] for n in revised] == ["kept", "pruned"]                  # the same code checks apply in round 2
+
+
+def test_the_revision_round_runs_once_and_cannot_resend_a_change_themis_scored(world, small):
+    harsh = VERDICT.replace('"option": "C1", "evidence_support": 0.8, "regime_fit": 0.8, "contradiction": 0.1',
+                            '"option": "C1", "evidence_support": 0.2, "regime_fit": 0.2, "contradiction": 0.9')
+    script(REGIME, finding(world.trade_ids), L1, L2, harsh, L2)                 # Metis sends the same change again
+    out = run_agents(world.owner, "swing", SESSION, world.run)
+    assert out["result"] == "hold" and out["llm_calls"] == 6
+    assert out["reason"].startswith("Metis: no revised change passed the code checks; round 1 ended: Athena: no change scored")
+    (state,) = rows(world.owner, "SELECT state FROM usr.agent_runs WHERE agent_run_id = %s", out["agent_run_id"])[0]
+    again = [n for n in state["tree"]["nodes"] if n.get("round") == 2 and n["new_value"] == 2.5]
+    assert again[0]["reason"] == "the critic already scored this change in round 1"
+    first = [o for o in state["judged"] if o.get("round") == 1]
+    assert first and first[0]["reason"].startswith("round 1: ") and first[0]["parts"]["evidence_support"] == 0.2
+    assert state["first_round"]["feedback"][-1]["refused_by"] == "the critic's score"
 
 
 def test_a_change_the_backtest_does_not_support_ends_in_hold_with_the_numbers_kept(world, small, monkeypatch):
@@ -837,3 +873,27 @@ def test_agents_reach_their_tools_over_mcp(world, monkeypatch):
     assert refused["ok"] is False and refused["error"]["code"] == "not_allowed" and refused["transport"] == "mcp"
     assert mcp_client.call(ctx, "no_such_tool")["error"]["code"] == "unknown_tool"
     assert agent_run.AGENTS["tool_transport"] == "mcp"                      # what the agents use unless set otherwise
+
+
+def test_a_scripted_scenario_can_hold_a_revision_and_the_ai_deck_shows_both_rounds(world, small, tmp_path):
+    """AGT-076 without a model: step too large in round 1, one step in round 2, and the page says what went back."""
+    import json
+    from mintvyuha.agents import replay
+    change = {"variable_id": "swing.target_r", "applies_when": "all regimes", "revert_when": "results worsen"}
+    scores = {"evidence_support": 0.8, "regime_fit": 0.8, "contradiction": 0.1, "risk": 0.3, "note": "scripted"}
+    scenario = tmp_path / "revise.json"
+    scenario.write_text(json.dumps({
+        "kind": "scripted", "title": "too far, then one step",
+        "finding": {"pattern": "threshold", "summary": "Stopped out the next session."},
+        "diagnosis": {"name": "target_too_near", "claim": "the target is too near"},
+        "change": {**change, "new_value": 3.5, "claim": "three steps further"},
+        "revision": {"change": {**change, "new_value": 2.5, "claim": "one step further"}, "scores": scores},
+        "scores": {"change": scores, "hold": {"evidence_support": 0.3, "regime_fit": 0.5, "contradiction": 0.5, "risk": 0.2, "note": "scripted"}}}))
+    with user_session(world.owner) as c:
+        c.execute("DELETE FROM usr.proposals")
+    llm.set_transport(replay.load(scenario))
+    out = run_agents(world.owner, "swing", SESSION, world.run)
+    state = rows(world.owner, "SELECT state FROM usr.agent_runs WHERE agent_run_id = %s", out["agent_run_id"])[0][0]
+    assert out["result"] == "proposal" and state["rounds"] == 2 and state["proposal"]["new_value"] == 2.5
+    page = signed_in_client(NAMES[0], "trader").get(f"/aideck?id={out['agent_run_id']}").text
+    assert "Round 1 ended:" in page and "Sent back to Metis" in page and "code checks" in page and "2 <span" in page

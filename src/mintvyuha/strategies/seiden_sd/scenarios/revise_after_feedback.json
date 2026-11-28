@@ -1,0 +1,37 @@
+{
+ "kind": "scripted",
+ "title": "A change refused in round 1 is revised after feedback",
+ "about": "A scripted stand-in answers in place of the model, to show the Metis and Themis revision round end to end. In round 1 it proposes to raise the score needed by two points, which the code refuses because the largest step is one point. The reason goes back to Metis, and in round 2 it proposes one point. Themis then scores that change, the margin rule is applied and the change is backtested for real. Whether the backtest passes is not scripted. It is not a model's opinion.",
+ "regime_note": "Scripted note: the regime label was decided by the coded rules from the equal-weight index.",
+ "finding": {
+  "pattern": "threshold",
+  "summary": "Scripted finding: the losing trades came from zones that only just reached the score needed, on many dates and symbols, which points at a setting and not at one event.",
+  "evidence": ["most trades of the slice ended at the initial stop"]
+ },
+ "diagnosis": {
+  "name": "threshold_too_low",
+  "claim": "Scripted diagnosis: the score needed lets weak zones through.",
+  "reasoning": "The records about the score setting are cited as retrieved."
+ },
+ "change": {
+  "variable_id": "seiden_sd.min_score",
+  "new_value": 9,
+  "applies_when": "all regimes",
+  "revert_when": "the held-out result of the next 30 sessions is worse than before the change",
+  "claim": "Scripted change, round 1: raise the score needed from 7 to 9."
+ },
+ "revision": {
+  "change": {
+   "variable_id": "seiden_sd.min_score",
+   "new_value": 8,
+   "applies_when": "all regimes",
+   "revert_when": "the held-out result of the next 30 sessions is worse than before the change",
+   "claim": "Scripted change, round 2: the feedback said the largest step is one point, so raise the score needed from 7 to 8."
+  },
+  "scores": {"evidence_support": 0.7, "regime_fit": 0.7, "contradiction": 0.25, "risk": 0.25, "note": "Scripted score: one step, inside the range, backed by the cited records."}
+ },
+ "scores": {
+  "change": {"evidence_support": 0.7, "regime_fit": 0.7, "contradiction": 0.25, "risk": 0.25, "note": "Scripted score."},
+  "hold": {"evidence_support": 0.4, "regime_fit": 0.4, "contradiction": 0.6, "risk": 0.0, "note": "Scripted score: Hold carries no change risk but leaves the flagged slice as it is."}
+ }
+}

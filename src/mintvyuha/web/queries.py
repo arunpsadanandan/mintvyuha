@@ -272,7 +272,8 @@ def deck_figures(c, run: dict, steps: list[dict]) -> dict:
             "rejected": counts.get("rejected", 0), "llm_calls": run["llm_calls"], "seconds": run["seconds"] or 0,
             "model_seconds": sum(s["ms"] for s in steps if s["kind"] == "llm") / 1000, "records": records,
             "cost": run["cost_usd"], "steps": len(steps),
-            "rounds": 1 if (run["state"] or {}).get("judged") else 0,
+            "rounds": (run["state"] or {}).get("rounds") or (1 if (run["state"] or {}).get("judged") else 0),
+            "sent_back": len(((run["state"] or {}).get("first_round") or {}).get("feedback") or []),
             "refused": sum(1 for o in (run["state"] or {}).get("judged") or [] if o["kind"] == "change" and o["status"] == "pruned"),
             "dropped": sum(n.get("ids_dropped", 0) for n in ((run["state"] or {}).get("tree") or {}).get("nodes") or [])}
 
