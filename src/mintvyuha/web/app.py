@@ -156,12 +156,13 @@ def dashboard(request: Request, day: str | None = None):
 @app.get("/portfolio", response_class=HTMLResponse)
 def portfolio(request: Request, tab: str | None = None, run: int | None = None, offset: int = 0, q: str = "", account: str = "",
               broker: str = "", horizon: str = "", pnl: str = "", source: str = "", side: str = "", status: str = "",
-              sort: str = "", dir: str = "desc", export: str = ""):
+              sort: str = "", dir: str = "desc", export: str = "", session: str = "", strategy: str = ""):
     user = signed_in(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
-    tab = tab if tab in ("holdings", "orders") else request.cookies.get(TAB_COOKIE, "holdings")     # last tab used (PRT-001)
-    tab = tab if tab in ("holdings", "orders") else "holdings"
+    tabs = ("holdings", "orders", "picks")
+    tab = tab if tab in tabs else request.cookies.get(TAB_COOKIE, "holdings")     # last tab used (PRT-001)
+    tab = tab if tab in tabs else "holdings"
     offset = max(0, offset)
     with user_session(user["user_id"]) as c:
         all_runs = queries.runs(c)
@@ -179,7 +180,7 @@ def portfolio(request: Request, tab: str | None = None, run: int | None = None, 
             everything, _ = queries.orders(c, chosen, 0, **order_filters, sort=sort or "time", direction=dir, limit=None)
             return csv_file(f"orders_run_{chosen['run_id']}.csv",
                             ("ts", "order_id", "account", "broker", "symbol", "side", "order_type", "qty", "price", "fill_price",
-                             "status", "source", "note"), everything)
+                             "status", "source", "pnl", "pnl_r", "note"), everything)
         order_rows, order_total = queries.orders(c, chosen, offset, **order_filters, sort=sort or "time", direction=dir)
         shown = offset + queries.PAGE if tab == "holdings" else queries.PAGE
         context = {
@@ -194,7 +195,17 @@ def portfolio(request: Request, tab: str | None = None, run: int | None = None, 
                   "side": side, "status": status},
             "accounts": sorted({h["account"] for h in every} | {o["account"] for o in order_rows if o["account"]}),
             "brokers": sorted({h["broker"] for h in every}),
+            "pick_all": c.execute("SELECT count(*) FROM usr.plans WHERE run_id = %s", (chosen["run_id"],)).fetchone()[0],
         }
+        if tab == "picks":
+            days = queries.pick_sessions(c, chosen)
+            day = next((d for d in days if str(d) == session), None) if session != "all" else None
+            day = day or (days[0] if days and session != "all" else None)
+            found, total, counts = queries.picks(c, chosen, day, strategy, status, q, offset)
+            context["f"]["strategy"] = strategy
+            context.update(picks=found, pick_total=total, pick_counts=counts, pick_days=days, pick_day=day,
+                           pick_strategies=[r[0] for r in c.execute(
+                               "SELECT DISTINCT strategy_key FROM usr.plans WHERE run_id = %s ORDER BY 1", (chosen["run_id"],))])
     response = page(request, user, "portfolio", "portfolio.html", **context)
     response.set_cookie(TAB_COOKIE, tab, httponly=True, samesite="lax", max_age=365 * 24 * 3600)
     return response
@@ -280,12 +291,13 @@ def _planner_note(tab: str, text: str, key: str = "") -> RedirectResponse:
 
 
 @app.get("/planners", response_class=HTMLResponse)
-def planners(request: Request, tab: str = "swing", key: str = "", note: str | None = None, session: str = "",
-             strategy: str = "", status: str = "", q: str = "", offset: int = 0):
+def planners(request: Request, tab: str = "swing", key: str = "", note: str | None = None):
     user = signed_in(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
-    tab = tab if tab in ("intraday", "swing", "strategies", "picks") else "swing"
+    if tab == "picks":                                         # the picks list lives on the Portfolio page
+        return RedirectResponse("/portfolio?tab=picks", status_code=303)
+    tab = tab if tab in ("intraday", "swing", "strategies") else "swing"
     with user_session(user["user_id"]) as c:
         all_runs = queries.runs(c)
         chosen = viewed(request, all_runs)
@@ -293,14 +305,7 @@ def planners(request: Request, tab: str = "swing", key: str = "", note: str | No
         context = {"runs": all_runs, "run": chosen, "tab": tab, "note": note, "catalog": listing,
                    "versions": {h: (c.execute("SELECT max(version_no) FROM usr.horizon_versions WHERE horizon = %s",
                                               (h,)).fetchone()[0] or 0) for h in ("intraday", "swing")}}
-        if tab == "picks":
-            days = queries.pick_sessions(c, chosen) if chosen else []
-            day = next((d for d in days if str(d) == session), None) if session != "all" else None
-            day = day or (days[0] if days and session != "all" else None)
-            found, total, counts = queries.picks(c, chosen, day, strategy, status, q, max(0, offset)) if chosen else ([], 0, {})
-            context.update(picks=found, pick_total=total, pick_counts=counts, pick_days=days, pick_day=day, offset=max(0, offset),
-                           page_size=queries.PAGE, f={"strategy": strategy, "status": status, "q": q})
-        elif tab == "strategies":
+        if tab == "strategies":
             first = (listing["enabled"] or listing["available"] or [{"key": ""}])[0]["key"]
             context["s"] = planner.strategy_page(c, key or first)
             context["mine"] = bool(context["s"]) and any(e["key"] == context["s"]["key"] for e in listing["enabled"])

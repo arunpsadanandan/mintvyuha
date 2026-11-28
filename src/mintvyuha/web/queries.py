@@ -75,7 +75,7 @@ def holding_tiles(rows: list[dict], run: dict) -> dict[str, Any]:
 
 
 ORDER_SORTS = {"time": "o.ts", "symbol": "o.symbol", "qty": "o.qty", "price": "o.price", "fill": "o.fill_price",
-               "status": "o.status", "id": "o.order_id"}
+               "status": "o.status", "id": "o.order_id", "pnl": "pnl"}
 
 
 def orders(c, run: dict, offset: int = 0, q: str = "", side: str = "", status: str = "", source: str = "", account: str = "",
@@ -96,10 +96,14 @@ def orders(c, run: dict, offset: int = 0, q: str = "", side: str = "", status: s
     order = f"{ORDER_SORTS.get(sort, 'o.ts')} {'ASC' if direction == 'asc' else 'DESC'} NULLS LAST, o.order_id DESC"
     rows = c.execute(
         "SELECT o.order_id, o.ts, o.symbol, o.side, o.order_type, o.qty, o.price::float8, o.fill_price::float8, o.status, o.source, "
-        "o.note, ap.label, ap.broker, o.plan_id, o.position_id " + joins + f" ORDER BY {order}" + (" LIMIT %s OFFSET %s" if limit else ""),
+        "o.note, ap.label, ap.broker, o.plan_id, o.position_id, "
+        # a trade's result belongs to the order that closed it
+        "CASE WHEN o.status = 'filled' AND o.source <> 'plan_entry' AND p.status = 'closed' THEN p.pnl::float8 END AS pnl, "
+        "CASE WHEN o.status = 'filled' AND o.source <> 'plan_entry' AND p.status = 'closed' THEN p.pnl_r::float8 END "
+        + joins + f" ORDER BY {order}" + (" LIMIT %s OFFSET %s" if limit else ""),
         args + ([limit, offset] if limit else [])).fetchall()
     keys = ("order_id", "ts", "symbol", "side", "order_type", "qty", "price", "fill_price", "status", "source", "note",
-            "account", "broker", "plan_id", "position_id")
+            "account", "broker", "plan_id", "position_id", "pnl", "pnl_r")
     return [dict(zip(keys, r)) for r in rows], total
 
 
@@ -123,7 +127,12 @@ def order_tiles(c, run: dict) -> dict[str, Any]:
         "avg(abs(fill_price - price) / NULLIF(price, 0) * 100) FILTER (WHERE status = 'filled')::float8 "
         "FROM usr.orders WHERE run_id = %s", (run["run_id"],)).fetchone()
     total, filled, open_, rejected, cancelled, slippage = row
-    return {"total": total, "filled": filled, "open": open_, "rejected": rejected, "cancelled": cancelled,
+    closed, wins, realised, charges, avg_r, best, worst = c.execute(
+        "SELECT count(*), count(*) FILTER (WHERE pnl > 0), COALESCE(sum(pnl), 0)::float8, COALESCE(sum(charges), 0)::float8, "
+        "COALESCE(avg(pnl_r), 0)::float8, COALESCE(max(pnl), 0)::float8, COALESCE(min(pnl), 0)::float8 "
+        "FROM usr.positions WHERE run_id = %s AND status = 'closed'", (run["run_id"],)).fetchone()
+    return {"closed": closed, "wins": wins, "realised": realised, "charges": charges, "avg_r": avg_r, "best": best, "worst": worst,
+            "win_rate": 100 * wins / closed if closed else 0.0,"total": total, "filled": filled, "open": open_, "rejected": rejected, "cancelled": cancelled,
             "fill_rate": 100 * filled / total if total else 0.0, "slippage": slippage or 0.0}
 
 

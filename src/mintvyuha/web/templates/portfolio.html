@@ -12,6 +12,7 @@
  <div class="ptabs">
   <a class="{{ 'on' if tab == 'holdings' }}" href="?tab=holdings">Holdings<b>{{ holding_total }}</b></a>
   <a class="{{ 'on' if tab == 'orders' }}" href="?tab=orders">Order history<b>{{ order_total | num(0) }}</b></a>
+  <a class="{{ 'on' if tab == 'picks' }}" href="?tab=picks">Picks by strategy<b>{{ pick_all | num(0) }}</b></a>
  </div>
 
  {% if tab == 'holdings' %}
@@ -49,13 +50,38 @@
    {% if holdings | length < holding_match %}<a class="btn" href="{{ link('holdings', at=offset + page_size) }}">Load next {{ [page_size, holding_match - (holdings | length)] | min }} ↓</a>{% endif %}</div>
  </div>
 
+ {% elif tab == 'picks' %}
+ {% macro plink(extra='') %}?tab=picks&session={{ pick_day or 'all' }}{% for k in ('strategy', 'status', 'q') %}{% set v = f[k] %}{% if v %}&{{ k }}={{ v | urlencode }}{% endif %}{% endfor %}{{ extra }}{% endmacro %}
+ <div class="hstrip" style="margin-top:0"><span class="pk">the stocks each strategy picked for a session of this run, and what became of each</span></div>
+ <div class="card">
+ <form class="tb" method="get"><input type="hidden" name="tab" value="picks">
+  <label class="chip on">Session <select name="session" onchange="this.form.submit()"><option value="all" {{ 'selected' if not pick_day }}>All sessions</option>{% for d in pick_days %}<option value="{{ d }}" {{ 'selected' if d == pick_day }}>{{ d.strftime('%d %b %Y') }}</option>{% endfor %}</select></label>
+  <label class="chip {{ 'on' if f.strategy }}">Strategy <select name="strategy" onchange="this.form.submit()"><option value="">All</option>{% for k in pick_strategies %}<option value="{{ k }}" {{ 'selected' if f.strategy == k }}>{{ k }}</option>{% endfor %}</select></label>
+  <span class="chip" style="border-style:dashed;color:var(--faint)" title="A new strategy appears here once the admin publishes it and you enable it">+ more strategies · added by admin</span>
+  <label class="chip {{ 'on' if f.status }}">Outcome <select name="status" onchange="this.form.submit()"><option value="">All</option>{% for v, l in [('entered', 'Entered'), ('not_triggered', 'Not triggered'), ('rejected', 'Refused by risk gate'), ('frozen', 'Frozen by drawdown stop')] %}<option value="{{ v }}" {{ 'selected' if f.status == v }}>{{ l }}</option>{% endfor %}</select></label>
+  <input class="srch" name="q" value="{{ f.q }}" placeholder="⌕ Search symbol…">
+  <span class="meta" style="margin-left:auto">{% for k, v in pick_counts.items() %}{{ v | num(0) }} {{ k | replace('_', ' ') }}{{ ' · ' if not loop.last }}{% endfor %}</span></form>
+ <div class="tw"><table><thead><tr><th>Planned for</th><th style="text-align:right">Rank</th><th>Symbol</th><th>Strategy</th><th>Horizon</th><th>Side</th><th style="text-align:right">Entry</th><th style="text-align:right">Stop</th><th style="text-align:right">Target</th><th style="text-align:right">R : R</th><th style="text-align:right">Qty</th><th style="text-align:right">Score</th><th>Outcome</th><th>Entered</th><th>Exited</th><th style="text-align:right">Result</th></tr></thead><tbody>
+ {% for r in picks %}<tr onclick="location='/portfolio/trade?plan={{ r.plan_id }}&back={{ ('/portfolio' ~ plink()) | urlencode }}'" style="cursor:pointer">
+  <td class="m">{{ r.session.strftime('%d %b') }}</td><td class="n">{{ r.rank if r.rank is not none else '—' }}</td><td><b>{{ r.symbol }}</b></td><td class="m">{{ r.strategy_key }}</td>
+  <td><span class="hzt {{ 'sw2' if r.horizon == 'swing' else 'in2' }}">{{ r.horizon | capitalize }}</span></td><td><span class="side-b {{ 'buy' if r.direction == 'long' else 'sel' }}">{{ r.direction | upper }}</span></td>
+  <td class="n">{{ r.entry | num }}</td><td class="n">{{ r.stop | num }}</td><td class="n">{{ r.target | num }}</td><td class="n">{{ '1 : %.1f' | format(r.rr) if r.rr else '—' }}</td><td class="n">{{ r.qty }}</td><td class="n">{{ '%g' | format(r.score) if r.score is not none else '—' }}</td>
+  <td><span class="st {{ {'entered': 'f', 'rejected': 'r', 'frozen': 'r'}.get(r.status, 'c') }}" title="{{ r.reason or '' }}">{{ r.status | replace('_', ' ') }}</span></td>
+  <td class="m">{{ r.entry_ts | ist('%d %b %H:%M') if r.entry_ts else '—' }}</td><td class="m">{{ r.exit_ts | ist('%d %b %H:%M') if r.exit_ts else ('open' if r.position_id else '—') }}</td>
+  <td class="n {{ 'pos' if r.pnl_r is not none and r.pnl_r >= 0 else 'neg' if r.pnl_r is not none }}">{{ '%+.2fR' | format(r.pnl_r) if r.pnl_r is not none else '—' }}</td></tr>
+ {% else %}<tr><td colspan="16" style="color:var(--muted)">No pick matches.</td></tr>{% endfor %}</tbody></table></div>
+ {% set marks = False %}{% include "_legend.html" %}
+ <div class="foot">Showing <b style="color:var(--text)">{{ offset + 1 if picks else 0 }}–{{ offset + (picks | length) }}</b> of {{ pick_total | num(0) }} · entered first, then by rank · select a row for its life cycle
+  {% if offset + page_size < pick_total %}<a class="btn" href="{{ plink('&offset=' ~ (offset + page_size)) }}">Load next {{ [page_size, pick_total - offset - page_size] | min }} ↓</a>{% endif %}
+  {% if offset > 0 %}<a class="btn" style="margin-left:8px" href="{{ plink('&offset=' ~ ([0, offset - page_size] | max)) }}">↑ Previous</a>{% endif %}</div>
+</div>
  {% else %}
  <div class="r6">
-  <div class="tile"><div class="l">Orders · this run</div><div class="v">{{ order_tiles.total | num(0) }}</div><div class="d">{{ run.date_from.strftime('%d %b') }} to {{ run.date_to.strftime('%d %b') }}</div></div>
-  <div class="tile"><div class="l">Filled</div><div class="v pos">{{ order_tiles.filled | num(0) }}</div><div class="d">{{ '%.1f' | format(order_tiles.fill_rate) }}% fill rate</div></div>
-  <div class="tile"><div class="l">Open / pending</div><div class="v acc">{{ order_tiles.open }}</div><div class="d">at the end of the run</div></div>
-  <div class="tile"><div class="l">Rejected</div><div class="v down">{{ order_tiles.rejected }}</div><div class="d">{{ order_tiles.rejected }} risk gate · 0 broker</div></div>
-  <div class="tile"><div class="l">Cancelled</div><div class="v" style="color:var(--muted)">{{ order_tiles.cancelled }}</div><div class="d">stale entries</div></div>
+  <div class="tile"><div class="l">Realised P&amp;L</div><div class="v {{ 'up' if order_tiles.realised >= 0 else 'down' }}">{{ order_tiles.realised | signed_inr }}</div><div class="d">after charges · {{ order_tiles.closed }} closed trade{{ 's' if order_tiles.closed != 1 }} · average {{ '%+.2f' | format(order_tiles.avg_r) }}R</div></div>
+  <div class="tile"><div class="l">Winners / losers</div><div class="v"><span class="pos">{{ order_tiles.wins }}</span> <span class="unit">/</span> <span class="down">{{ order_tiles.closed - order_tiles.wins }}</span></div><div class="d">{{ '%.1f' | format(order_tiles.win_rate) }}% wins · best {{ order_tiles.best | signed_inr }} · worst {{ order_tiles.worst | signed_inr }}</div></div>
+  <div class="tile"><div class="l">Charges</div><div class="v">{{ order_tiles.charges | inr }}</div><div class="d">brokerage and taxes, already taken out of P&amp;L</div></div>
+  <div class="tile"><div class="l">Orders · this run</div><div class="v">{{ order_tiles.total | num(0) }}</div><div class="d">{{ order_tiles.filled | num(0) }} filled · {{ '%.1f' | format(order_tiles.fill_rate) }}% fill rate · {{ order_tiles.open }} open</div></div>
+  <div class="tile"><div class="l">Rejected / cancelled</div><div class="v"><span class="down">{{ order_tiles.rejected }}</span> <span class="unit">/</span> <span style="color:var(--muted)">{{ order_tiles.cancelled }}</span></div><div class="d">risk gate · stale entries</div></div>
   <div class="tile"><div class="l">Avg slippage</div><div class="v">{{ '%.2f' | format(order_tiles.slippage) }}%</div><div class="d">fill against order price</div></div>
  </div>
  <div class="card">
@@ -67,14 +93,14 @@
    {{ pick('status', 'Status', [('filled', 'Filled'), ('open', 'Open'), ('rejected', 'Rejected'), ('cancelled', 'Cancelled')]) }}
    {{ pick('source', 'Source', [('plan_entry', 'Plan entry'), ('trailing_stop', 'Trailing stop'), ('target', 'Target'), ('manual', 'Manual'), ('stale_cancel', 'Stale cancel'), ('max_holding', 'Max holding'), ('square_off', 'Square off')]) }}
    <a style="margin-left:auto" class="chip" href="{{ link('orders', extra='&export=orders') }}">⇩ Export CSV</a></form>
-  <div class="tw"><table id="to"><thead><tr>{{ th('orders', 'time', 'Time') }}{{ th('orders', 'id', 'Order ID') }}<th>Account · broker</th>{{ th('orders', 'symbol', 'Symbol') }}<th>Side</th><th>Type</th>{{ th('orders', 'qty', 'Qty', True) }}{{ th('orders', 'price', 'Price', True) }}{{ th('orders', 'fill', 'Avg fill', True) }}{{ th('orders', 'status', 'Status') }}<th>Source</th><th>Note</th><th style="text-align:right">Latency</th></tr></thead><tbody>
+  <div class="tw"><table id="to"><thead><tr>{{ th('orders', 'time', 'Time') }}{{ th('orders', 'id', 'Order ID') }}<th>Account · broker</th>{{ th('orders', 'symbol', 'Symbol') }}<th>Side</th><th>Type</th>{{ th('orders', 'qty', 'Qty', True) }}{{ th('orders', 'price', 'Price', True) }}{{ th('orders', 'fill', 'Avg fill', True) }}{{ th('orders', 'status', 'Status') }}<th>Source</th>{{ th('orders', 'pnl', 'Realised P&L', True) }}<th style="text-align:right">R</th><th>Note</th></tr></thead><tbody>
   {% for o in orders %}<tr>
    <td class="m">{{ o.ts | ist('%d %b %H:%M') }}</td><td class="m" style="color:var(--muted)">{{ o.order_id }}</td>
    <td><div class="acc2">{{ o.account or '—' }}<small>{{ o.broker or '' }}</small></div></td><td>{% if o.plan_id or o.position_id %}<a class="sym" href="/portfolio/trade?{{ 'plan=' ~ o.plan_id if o.plan_id else 'position=' ~ o.position_id }}&back={{ '/portfolio?tab=orders' | urlencode }}" title="Life cycle of this trade"><b>{{ o.symbol }}</b> ›</a>{% else %}<b>{{ o.symbol }}</b>{% endif %}</td>
    <td><span class="side-b {{ 'buy' if o.side == 'buy' else 'sel' }}">{{ o.side | upper }}</span></td><td class="m">{{ o.order_type | upper | replace('_', '-') }}</td>
    <td class="n">{{ o.qty }}</td><td class="n">{{ o.price | num if o.price is not none else '—' }}</td><td class="n">{{ o.fill_price | num if o.fill_price is not none else '—' }}</td>
    <td><span class="st {{ {'filled': 'f', 'rejected': 'r', 'cancelled': 'c', 'open': 'o'}[o.status] }}">{{ o.status }}</span></td>
-   <td><span class="tag">{{ o.source | replace('_', ' ') }}</span></td><td style="color:var(--muted)">{{ o.note or '' }}</td><td class="n" style="color:var(--faint)" title="A simulated fill has no latency">—</td></tr>
+   <td><span class="tag">{{ o.source | replace('_', ' ') }}</span></td><td class="n {{ ('pos' if o.pnl >= 0 else 'neg') if o.pnl is not none }}" title="Shown on the order that closed the trade, after charges">{{ o.pnl | signed_inr if o.pnl is not none else '—' }}</td><td class="n {{ ('pos' if o.pnl_r >= 0 else 'neg') if o.pnl_r is not none }}">{{ '%+.2f' | format(o.pnl_r) if o.pnl_r is not none else '—' }}</td><td style="color:var(--muted)">{{ o.note or '' }}</td></tr>
   {% else %}<tr><td colspan="13" style="color:var(--muted)">{{ 'No order matches this filter.' if order_total else 'No orders in this run.' }}</td></tr>{% endfor %}
   </tbody></table></div>
   <div class="foot">Showing <b style="color:var(--text)">{{ offset + 1 if orders else 0 }}–{{ offset + (orders | length) }}</b> of {{ order_match | num(0) }}{% if order_match != order_total %} matching ({{ order_total | num(0) }} in all){% endif %} · {{ 'newest first' if sort == 'time' and dir == 'desc' else 'sorted by ' ~ sort ~ (' ▼' if dir == 'desc' else ' ▲') }}
