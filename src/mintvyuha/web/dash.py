@@ -80,12 +80,15 @@ def accounts(c, figures: dict) -> list[dict]:
     return out
 
 
-def completion(c, sessions: int = 10) -> dict:
-    """Share of expected bars stored, per timeframe, for the last sessions that have data (DSH-003)."""
+def completion(c, until: date | None = None, sessions: int = 10) -> dict:
+    """Share of expected bars stored, per timeframe, for the last sessions up to `until` (DSH-003). With a run
+    selected the window ends on the run's last session, like the rest of the page (WEB-020)."""
     days = [r[0] for r in c.execute(
-        "SELECT DISTINCT (ts AT TIME ZONE 'Asia/Kolkata')::date FROM market.bars_1d ORDER BY 1 DESC LIMIT %s", (sessions,)).fetchall()][::-1]
+        "SELECT DISTINCT (ts AT TIME ZONE 'Asia/Kolkata')::date FROM market.bars_1d "
+        "WHERE (ts AT TIME ZONE 'Asia/Kolkata')::date <= COALESCE(%s, 'infinity'::date) ORDER BY 1 DESC LIMIT %s",
+        (until, sessions)).fetchall()][::-1]
     if not days:
-        return {"days": [], "rows": [], "cells": []}
+        return {"days": [], "rows": [], "cells": [], "until": ""}
     cells = {}
     for tf, day, expected, loaded, fixed, dropped, partial in c.execute(
             "SELECT timeframe, trade_date, sum(expected), sum(loaded), sum(fixed), sum(dropped), count(*) FILTER (WHERE status IN ('partial', 'missing')) "
@@ -93,15 +96,19 @@ def completion(c, sessions: int = 10) -> dict:
         cells[(tf, day)] = {"pct": round(100 * min(expected, loaded + fixed) / expected, 1) if expected else None,
                             "note": f"{loaded:,} of {expected:,} bars stored · {dropped:,} dropped in cleaning · {fixed:,} repaired · "
                                     f"{partial} stocks short"}
-    listed = c.execute("SELECT count(*) FROM market.instruments").fetchone()[0]
+    # Expected daily bars: the stocks that traded at all in the month up to the window's end. The whole
+    # instrument list would also count stocks that no longer trade.
+    listed = c.execute(
+        "SELECT count(DISTINCT symbol) FROM market.bars_1d WHERE ts >= %s::date - 30 AND ts < %s::date + 1",
+        (days[-1], days[-1])).fetchone()[0]
     for day, count in c.execute(
             "SELECT (ts AT TIME ZONE 'Asia/Kolkata')::date, count(*) FROM market.bars_1d "
             "WHERE (ts AT TIME ZONE 'Asia/Kolkata')::date >= %s GROUP BY 1", (days[0],)).fetchall():
         cells[("1D", day)] = {"pct": round(100 * min(count, listed) / listed, 1) if listed else None,
-                              "note": f"daily bars for {count:,} of {listed:,} listed stocks"}
+                              "note": f"daily bars for {count:,} of the {listed:,} stocks that traded in the month before"}
     rows = [tf for tf in TIMEFRAMES if any((tf, d) in cells for d in days)]
     return {"days": [d.strftime("%d %b") if i == 0 or d.day < days[i - 1].day else d.strftime("%d") for i, d in enumerate(days)],
-            "rows": rows,
+            "rows": rows, "until": days[-1].strftime("%-d %b"),
             "cells": [[x, y, cells.get((tf, d), {}).get("pct"), cells.get((tf, d), {}).get("note", "no record for this day")]
                       for y, tf in enumerate(rows) for x, d in enumerate(days)]}
 

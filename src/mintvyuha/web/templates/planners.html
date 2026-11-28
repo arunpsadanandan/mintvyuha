@@ -22,13 +22,13 @@
 <div class="sumline">{{ h.summary | join(' · ') }}</div>
 <form class="lay" id="hz" method="post" action="/planners/save"><input type="hidden" name="horizon" value="{{ h.horizon }}">
  <nav class="toc">{% for s in h.sections %}<a href="#s_{{ s.key }}" data-sec="{{ s.key }}" class="{{ 'on' if loop.first }}">{{ s.title | replace(' management', '') }}<span class="n">{{ '🔒' if s.key == 'live' else (s.fields | length) + (2 if s.key == 'plan' else 0) }}</span></a>{% endfor %}
-  <div class="lg"><span class="ai">AI·T1</span> agents may propose, within the step shown<br><span class="ai t2">AI·T2</span> agent proposal needs approval<br><span class="ai lk">LOCK</span> human only<br><span style="color:#fbbf24">●</span> unsaved change</div>
+  <div class="lg"><span class="ai">AI·T1</span> agents may propose, within the step shown<br><span class="ai t2">AI·T2</span> agent proposal needs approval<br><span class="ai lk">LOCK</span> human only<br><span style="color:#fbbf24">●</span> unsaved change<br><b style="font:600 11px var(--mono);color:#c9d4de">R</b> one unit of risk: what a trade loses if its first stop is hit</div>
  </nav>
  <div>
  {% for s in h.sections %}
   <div class="sec" id="s_{{ s.key }}"><div class="sh"><h3>{{ s.title }}</h3><span class="d">{{ s.about }}</span><span class="r">{% if s.key == 'live' %}<span class="ai lk">LOCKED · PAPER ONLY</span>{% endif %}</span></div>
    {% if s.key == 'plan' %}<div class="fg">
-    <div class="f"><div class="lb">Strategies</div><div class="cks">{% for e in h.strategies %}<a class="ck on" href="?tab=strategies&key={{ e.key }}">{{ e.name }} · v{{ e.version }}</a>{% else %}<span class="ck">none enabled</span>{% endfor %}<a class="ck add" href="?tab=strategies">+ add</a></div><div class="hp">Configured on the Strategies tab</div></div>
+    <div class="f"><div class="lb">Strategies</div><div class="cks">{% for e in h.strategies %}<a class="ck on" href="?tab=strategies&key={{ e.key }}">{{ e.name }} · v{{ e.version }}</a>{% else %}<span class="ck">none enabled</span>{% endfor %}<a class="ck add" href="?tab=strategies">+ add</a></div><div class="hp">Published by admin; enabled and tuned on the Strategies tab</div></div>
     <div class="f"><div class="lb">Default account</div><div class="in dis">{% if h.accounts %}{{ h.accounts[0].label }} · {{ h.accounts[0].broker }}<span class="u">{{ h.accounts[0].mode }}</span>{% else %}created with the first run{% endif %}</div><div class="hp">Orders and capital come from this account</div></div>
    </div>{% endif %}
    {% if s.fields %}<div class="fg">
@@ -87,6 +87,7 @@
 {% else %}
 <div class="slay">
  <div class="slist"><div class="lh"><input class="srch" id="s_find" placeholder="⌕ Search strategies"></div>
+  <div class="adminnote">Strategies are added to and removed from this catalog by the <b>admin</b> only (Settings → Strategy catalog). {{ 'You can enable a published strategy for your own space and tune its values.' if can_trade else 'Your login is read-only: you can see every value and change none.' }}</div>
   <div class="lhd">Enabled in my space · {{ catalog.enabled | length }}</div>
   {% for e in catalog.enabled %}<a class="si {{ 'on' if s and s.key == e.key }}" href="?tab=strategies&key={{ e.key }}" data-name="{{ e.name | lower }} {{ e.key }}"><div class="nm">{{ e.name }}<span class="st f">active</span></div>
    <div class="mt">{{ e.key }} · {% for hz, no in e.versions.items() %}{{ hz }} v{{ no }}{{ ' · ' if not loop.last }}{% endfor %} · rules {{ e.rule_version }}</div>
@@ -129,6 +130,7 @@
      <td>{{ tier(r, True) }}</td><td class="rng">{% if r.last %}{{ r.last.at | ist('%d %b') }} · {{ r.last.author }}{% else %}—{% endif %}</td>
      <td class="ed">{% if r.editable and mine and can_trade %}<span class="pen" title="Edit">✎</span><form id="pf_{{ r.key }}" method="post" action="/planners/strategy" hidden><input type="hidden" name="key" value="{{ s.key }}"><input type="hidden" name="param" value="{{ r.key }}"><input type="hidden" name="reason" value=""><button class="btn sm prim" name="action" value="save" type="submit">Save</button> <a class="lnk cancel" href="#">cancel</a></form>{% endif %}</td></tr>{% endfor %}
    {% endfor %}</tbody></table>
+   {% set marks = False %}{% include "_legend.html" %}
    <div class="foot"><span id="p_note">{% if not mine %}Enable this strategy to edit its values.{% elif not can_trade %}Your role is read-only.{% else %}✎ edits one parameter in its row and saves it as your next version · values must stay inside the allowed range · <span class="ovr">amber</span> = changed from default{% endif %}</span></div>
   </div>
  {% endif %}

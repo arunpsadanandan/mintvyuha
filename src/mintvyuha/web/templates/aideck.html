@@ -117,6 +117,7 @@ out: {{ s.output | pretty | truncate(5000) }}</pre>{% endif %}</details>{% endfo
      <td class="m">{{ '%g' | format(r.now) if r.now is not none else '?' }}{% if r.new is not none %} → <span class="{{ 'down' if r.check[0] == 'r' else 'acc' }}">{{ '%g' | format(r.new) }}</span>{% endif %}</td>
      <td class="m" style="color:var(--muted)">{% if r.low is not none %}{{ '%g' | format(r.low) }}–{{ '%g' | format(r.high) }} · {{ '%g' | format(r.step) }}{% else %}—{% endif %}</td>
      <td>{% if r.tier and r.tier != 'LOCK' %}<span class="tag {{ 'b' if r.tier == 'T1' else 'a' }}">{{ r.tier }}</span> {% endif %}<span class="tag {{ r.check[0] }}" title="{{ r.check[2] }}">{{ r.check[1] }}</span></td></tr>{% endfor %}</table></div>
+    {% set marks = True %}{% include "_legend.html" %}
     <div class="gates">Code gates on every change: <span class="up">✓</span> registry · <span class="up">✓</span> range · <span class="up">✓</span> step ≤ cap · <span class="up">✓</span> tier · <span class="up">✓</span> citations · <span class="up">✓</span> apply and revert conditions</div>
    {% else %}<div class="cb" style="color:var(--muted)">No values to show.</div>{% endif %}
   </div>

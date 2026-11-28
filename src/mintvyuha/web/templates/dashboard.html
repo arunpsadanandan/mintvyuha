@@ -34,11 +34,11 @@
  </div>
 {% endif %}
  <div class="g2">
-  <div class="card"><div class="ch"><h3>Data completion</h3><span class="meta">% of expected bars · last {{ heat.days | length }} sessions · <span class="amb">■</span> &lt; 98% &nbsp;<span class="down">■</span> &lt; 95%</span></div>
+  <div class="card"><div class="ch"><h3>Data completion</h3><span class="meta">% of expected bars · {{ heat.days | length }} sessions to {{ heat.until }}{{ ' · end of the run shown' if run }} · <span class="amb">■</span> &lt; 98% &nbsp;<span class="down">■</span> &lt; 95%</span></div>
    {% if heat.days %}<div id="hm" style="height:226px"></div>{% else %}<div class="cb" style="color:var(--muted)">No market data is loaded.</div>{% endif %}</div>
   <div class="card"><div class="ch"><h3>Live market data · provider health</h3><span class="meta">composite of lag, tick rate, reconnects</span></div>
-   <div class="cb" style="height:176px;display:grid;place-items:center;text-align:center;color:var(--muted)"><div><div style="font:600 13px var(--mono);color:var(--faint)">not measured</div>
-    <div style="margin-top:6px;font-size:12px">No live data provider is connected. Market data was loaded from files,<br>so there is no lag, tick rate or reconnect count to show.</div></div></div>
+   <div class="gph">{% for slot in ('Primary', 'Backup 1', 'Backup 2') %}<div class="gp"><div id="gp{{ loop.index }}" style="height:112px"></div><b>{{ slot }}</b><span>not connected · placeholder</span></div>{% endfor %}</div>
+   <div class="gates" style="border-top:0;padding-top:0">Replay mode: the pages show a stored run, so a live feed is not in use. No live data provider is connected in this build; market data was loaded from files.</div>
    <div class="prio">Priority <span class="tag">no live provider</span>{% if user.role == 'admin' %}<span style="margin-left:auto;opacity:.5" class="btn" title="Needs at least two live providers">⇅ Rebalance</span>{% endif %}</div></div>
  </div>
  <div class="g2" style="margin-bottom:0;grid-template-columns:1.45fr 1fr">
@@ -75,6 +75,10 @@ const E=id=>{const e=document.getElementById(id);return e?echarts.init(e,null,{r
  series:[{type:'line',data:d,symbol:'none',smooth:true,lineStyle:{color:c,width:1.6},areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:c+'44'},{offset:1,color:c+'00'}])}}]})});
 if(D.win!==null&&E('wr'))E('wr').setOption({animation:false,series:[{type:'gauge',startAngle:210,endAngle:-30,radius:'98%',center:['50%','58%'],min:0,max:100,
  progress:{show:true,width:8,itemStyle:{color:UP}},axisLine:{lineStyle:{width:8,color:[[1,'#1f2630']]}},pointer:{show:false},axisTick:{show:false},splitLine:{show:false},axisLabel:{show:false},detail:{show:false},data:[{value:D.win}]}]});
+// provider health: empty placeholder dials until a live provider is connected
+['gp1','gp2','gp3'].forEach(id=>{const ch=E(id);if(ch)ch.setOption({animation:false,series:[{type:'gauge',startAngle:210,endAngle:-30,radius:'92%',center:['50%','60%'],min:0,max:100,
+ axisLine:{lineStyle:{width:9,color:[[1,'#1f2630']]}},pointer:{show:false},axisTick:{show:false},splitLine:{show:false},axisLabel:{show:false},
+ detail:{formatter:'—',color:'#5c6773',fontSize:20,fontFamily:'JetBrains Mono, DejaVu Sans Mono',offsetCenter:[0,'8%']},data:[{value:0}]}]})});
 // data completion: muted cells, colour only for problems
 if(E('hm')){const hd=D.heat.cells.map(([x,y,v,note])=>{const st=v===null?{c:'#11151a',b:'#1a2028',t:'#5c6773'}:v>=98?{c:'#141a21',b:'#1c232c',t:'#86c9a3'}:v>=95?{c:'#231b0b',b:'#4a3a12',t:'#fbbf24'}:{c:'#2a1212',b:'#5a2323',t:'#fca5a5'};
   return {value:[x,y,v===null?0:v],raw:v,note,itemStyle:{color:st.c,borderColor:st.b,borderWidth:1,borderRadius:4},label:{color:st.t}}});

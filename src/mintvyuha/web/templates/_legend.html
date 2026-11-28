@@ -1,0 +1,9 @@
+{# What the short marks mean. Included wherever they appear, so no page relies on another page's legend. #}
+<div class="legend"><b>Legend</b>
+ <span><span class="ai">AI·T1</span> an agent may propose a change, at most one step at a time</span>
+ <span><span class="ai t2">AI·T2</span> an agent may propose; always needs a person's approval</span>
+ <span><span class="ai lk">LOCK</span> only a person may change it; agents cannot propose it</span>
+ <span>In this build a T1 proposal waits for approval too</span>
+ <span><span class="k">R</span> one unit of risk: the amount a trade loses if its first stop is hit, so +2R is a gain of twice that</span>
+ {% if marks %}<span><span class="tag a">R</span> review replayed from recorded model answers</span><span><span class="tag r">S</span> review answered by a scripted stand-in, not a model</span>{% endif %}
+</div>

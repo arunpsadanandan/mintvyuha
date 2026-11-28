@@ -94,7 +94,28 @@ def broker(c, run: dict | None) -> dict:
     accounts = [{"label": r[0], "broker": r[1], "horizon": r[2], "allocated": r[3], "mode": r[4],
                  "used": invested if r[5] == used_by else 0.0, "active": r[5] == used_by} for r in rows]
     return {"accounts": accounts, "capital": sum(a["allocated"] for a in accounts),
+            "free_horizons": [h for h in DEFAULTS if h not in {a["horizon"] for a in accounts}],
             "cash": sum(a["allocated"] - a["used"] for a in accounts)}
+
+
+def link_account(c, user_id: int, horizon: str, allocated: str) -> str:
+    """Add the paper account of a horizon with its capital (SET-012). One account per horizon in this build; a run
+    of that horizon then trades in it. The live twin is created with it and stays unused."""
+    if horizon not in DEFAULTS:
+        raise Refused("choose swing or intraday")
+    try:
+        amount = float(allocated.replace(",", ""))
+    except ValueError:
+        raise Refused("the allocation is not a number") from None
+    if not 10_000 <= amount <= 100_000_000:
+        raise Refused("the allocation must be between ₹10,000 and ₹10,00,00,000")
+    label = f"{horizon} account"
+    if c.execute("SELECT 1 FROM usr.account_pairs WHERE label = %s", (label,)).fetchone():
+        raise Refused(f"the {label} already exists")
+    c.execute("INSERT INTO usr.account_pairs (user_id, label, broker, horizon, allocated) VALUES (%s, %s, 'paper', %s, %s)",
+              (user_id, label, horizon, amount))
+    c.execute("INSERT INTO usr.activity_log (user_id, event) VALUES (%s, %s)", (user_id, f"{label} linked with ₹{amount:,.0f} on paper"))
+    return f"The {label} was added on paper with ₹{amount:,.0f}."
 
 
 def tier_counts(c) -> dict[str, int]:

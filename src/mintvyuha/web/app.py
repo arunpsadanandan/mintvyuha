@@ -69,9 +69,14 @@ def page(request: Request, user: dict, name: str, template: str, **context) -> H
     with user_session(user["user_id"]) as c:               # the badge beside AI Deck in the sidebar (WEB-003)
         waiting = queries.waiting_proposals(c)
         context.setdefault("runs", queries.runs(c))        # the run picker in the top bar
+        owners = [r[0] for r in c.execute(                     # whose space a reviewer is reading (USR-003)
+            "SELECT o.username FROM app.reviewer_grants g JOIN app.users o ON o.user_id = g.owner_id "
+            "WHERE g.reviewer_id = %s AND g.expires_at > now() ORDER BY 1", (user["user_id"],)).fetchall()] \
+            if user["role"] == "reviewer_ro" else []
     context.setdefault("run", viewed(request, context["runs"]))
     return templates.TemplateResponse(request, template, {
         "user": user, "active": name, "can_trade": user["role"] in CAN_TRADE, "waiting": waiting, "path": request.url.path,
+        "reading": owners,
         "clock": now.strftime("%a %d %b · %H:%M IST"), **context})
 
 
@@ -137,7 +142,8 @@ def dashboard(request: Request, day: str | None = None):
             job_day = datetime.strptime(day, "%Y-%m-%d").date() if day else (days[0] if days else datetime.now(IST).date())
         except ValueError:
             job_day = days[0] if days else datetime.now(IST).date()
-        context = {"runs": all_runs, "run": chosen, "heat": dash.completion(c), "jobs": dash.jobs(c, job_day),
+        context = {"runs": all_runs, "run": chosen, "heat": dash.completion(c, chosen["date_to"] if chosen else None),
+                   "jobs": dash.jobs(c, job_day),
                    "job_day": job_day, "job_days": days}
         if chosen is not None:
             context["o"] = dash.overview(c, chosen, all_runs)
@@ -418,6 +424,11 @@ async def settings_do(request: Request):
             with user_session(user["user_id"]) as c:
                 settings_page.save_agents(c, user["user_id"], f.get("enabled") == "on", f.get("day_usd", ""), f.get("month_usd", ""))
             text = "Agent settings saved."
+        elif action == "account_link":
+            if user["role"] not in CAN_TRADE:
+                raise settings_page.Refused("your role is read-only")
+            with user_session(user["user_id"]) as c:
+                text = settings_page.link_account(c, user["user_id"], f.get("horizon", ""), f.get("allocated", ""))
         elif user["role"] != "admin":
             raise settings_page.Refused("this is a system setting, managed by the admin")
         elif action == "llm_test":

@@ -50,10 +50,14 @@
    <div class="conn"><div class="lg" style="background:#2f7a52">P</div><div><div class="nm">Paper broker · built in <span class="tok">always on</span></div><div class="mt"><span>Fills are simulated against stored prices</span><span>Used by <b>{{ d.accounts | length }} account{{ 's' if d.accounts | length != 1 }}</b></span></div></div><div class="ac"></div></div>
    <div class="conn ph2"><div class="lg">+</div><div><div class="nm">Real broker · not connected <span class="shr">not part of this build</span></div><div class="mt"><span>No broker login, token or order route exists; nothing can reach a real account</span></div></div><div class="ac"><span class="btn sm dis">Connect</span></div></div>
   {% endcall %}
-  {% call sec('Linked accounts', 'which account funds which horizon', '<span class="btn sm dis" title="Accounts are created with the first run of a horizon">+ Link account</span>' | safe) %}
+  {% call sec('Linked accounts', 'which account funds which horizon · one paper account per horizon in this build') %}
    <table><thead><tr><th>Account</th><th>Broker</th><th>Horizon</th><th style="text-align:right">Allocated</th><th style="text-align:right">Used</th><th>Mode</th><th>Status</th></tr></thead><tbody>
    {% for a in d.accounts %}<tr><td><b>{{ a.label }}</b></td><td>{{ a.broker }}</td><td><span class="hzt {{ 'sw2' if a.horizon == 'swing' else 'in2' }}">{{ a.horizon | capitalize }}</span></td><td class="n">{{ a.allocated | inr }}</td><td class="n">{{ a.used | inr }}</td><td class="m">{{ a.mode }}</td><td><span class="st {{ 'f' if a.active else 'c' }}">{{ 'in the run shown' if a.active else 'idle' }}</span></td></tr>
    {% else %}<tr><td colspan="7" style="color:var(--muted)">No account yet. One is created, on paper, with the first run of a horizon.</td></tr>{% endfor %}</tbody></table>
+   {% if can_trade and d.free_horizons %}<form method="post" action="/settings/do" class="tb" style="border-top:1px solid var(--line);border-bottom:0"><input type="hidden" name="screen" value="broker">
+    <label class="chip">Horizon <select name="horizon">{% for hz in d.free_horizons %}<option value="{{ hz }}">{{ hz | capitalize }}</option>{% endfor %}</select></label>
+    <label class="chip">Allocation ₹ <input name="allocated" value="1000000" inputmode="numeric" style="width:92px;background:transparent;border:0;color:var(--text);font:500 12px var(--mono);text-align:right"></label>
+    <button class="btn sm" name="action" value="account_link" type="submit">+ Link account</button><span class="hp" style="margin:0">Paper only. A run of that horizon trades in it.</span></form>{% endif %}
   {% endcall %}
   {% call sec('Paper trading', 'your simulated money') %}
    <div class="fg">{{ ro('Starting capital', d.capital | inr, '', 'Split across the accounts above') }}{{ ro('Cash now', d.cash | inr, '', 'In the run picked in the top bar') }}
@@ -102,6 +106,7 @@
   {% endcall %}
   {% call sec('What agents may change', 'from the variable registry · tier is set by the declaration of each value') %}
    <div class="kv" style="grid-template-columns:repeat(3,1fr)"><div><span class="ai">AI·T1</span> agent may propose within the step<b>{{ d.tiers.T1 }} values</b></div><div><span class="ai t2">AI·T2</span> needs approval<b>{{ d.tiers.T2 }} values</b></div><div><span class="ai lk">LOCK</span> human only<b>{{ d.tiers.LOCK }} values</b></div></div>
+   {% set marks = False %}{% include "_legend.html" %}
    <div class="locknote">Agents never place, cancel or size orders. Every agent change, T1 or T2, waits for your decision in this build. <a class="lnk" href="/planners">Open Planners →</a></div>
   {% endcall %}
 
@@ -176,6 +181,7 @@
      <table><thead><tr><th>Key</th><th>Label</th><th>Group</th><th>Default S / I</th><th>Unit</th><th>Allowed range</th><th>Max step</th><th>AI</th><th>Cooldown</th></tr></thead><tbody>
      {% for p in d.detail.defs %}<tr><td class="m">{{ p.key }}</td><td>{{ p.label }}</td><td><span class="hzt">{{ p.group }}</span></td><td class="m">{{ p.default.values() | map('string') | join(' / ') }}</td><td class="rng">{{ p.unit or '—' }}</td><td class="rng">{{ '%g–%g' | format(p.low, p.high) if p.low is not none else 'fixed' }}</td><td class="rng">{{ '±%g' | format(p.max_step) if p.max_step is not none else '—' }}</td>
       <td>{% if p.tier == 'T1' %}<span class="ai">AI·T1</span>{% elif p.tier == 'T2' %}<span class="ai t2">AI·T2</span>{% else %}<span class="ai lk">LOCK</span>{% endif %}</td><td class="rng">{{ p.cooldown_days ~ ' d' if p.cooldown_days else '—' }}</td></tr>{% endfor %}</tbody></table>
+     {% set marks = False %}{% include "_legend.html" %}
     {% endcall %}{% endif %}</div>
   </div>
 

@@ -756,3 +756,46 @@ def test_a_sample_can_be_exported_and_loaded_again(world, tmp_path):
     names = sample.apply_schema(Fake(), ROOT / "db")
     assert names[0].startswith("001_") and not [n for n in names if n.startswith(("002_", "004_"))]
     assert "staging.bars_raw is empty" not in "".join(Fake.ran)                 # only the first part of 003
+
+
+def test_reviewer_banner_legends_and_linking_an_account(world):
+    """USR-003, SET-012: a reviewer sees whose space they read; marks are explained where used; a paper account can be added once."""
+    owner = signed_in_client(NAMES[0], "trader")
+    strategies = owner.get("/planners?tab=strategies").text
+    assert "by the <b>admin</b> only" in strategies and "one unit of risk" in strategies and 'class="legend"' in strategies
+    assert "READ-ONLY" not in strategies
+    with user_session(world.owner) as c:
+        c.execute("DELETE FROM usr.account_pairs WHERE label = 'intraday account'")
+
+    def link(**fields):
+        return owner.post("/settings/do", data={"action": "account_link", "screen": "broker", **fields}).headers["location"]
+
+    assert "between" in link(horizon="intraday", allocated="5")
+    assert "was+added+on+paper" in link(horizon="intraday", allocated="500000")
+    assert "already+exists" in link(horizon="intraday", allocated="500000")
+    assert rows(world.owner, "SELECT allocated::float8, broker FROM usr.account_pairs WHERE label = 'intraday account'") == [(500000.0, "paper")]
+    assert rows(world.owner, "SELECT count(*) FROM usr.accounts a JOIN usr.account_pairs p USING (pair_id) "
+                             "WHERE p.label = 'intraday account'")[0][0] == 2                       # paper and its live twin
+    assert "intraday account" in owner.get("/settings?screen=broker").text
+    home = owner.get("/dashboard").text
+    assert "not connected · placeholder" in home and "end of the run shown" in home
+
+    with connect() as conn:
+        conn.execute("UPDATE app.users SET role = 'reviewer_ro' WHERE username = %s", (NAMES[1],))
+        ids = dict(conn.execute("SELECT username, user_id FROM app.users WHERE username = ANY(%s)", (list(NAMES[:2]),)).fetchall())
+        conn.execute("INSERT INTO app.reviewer_grants (reviewer_id, owner_id, expires_at) VALUES (%s, %s, now() + interval '1 day') "
+                     "ON CONFLICT (reviewer_id, owner_id) DO UPDATE SET expires_at = EXCLUDED.expires_at", (ids[NAMES[1]], ids[NAMES[0]]))
+    try:
+        reviewer = signed_in_client(NAMES[1], "reviewer_ro")
+        for path in ("/dashboard", "/planners?tab=swing", "/planners?tab=strategies", "/portfolio", "/aideck", "/settings"):
+            page = reviewer.get(path)
+            assert page.status_code == 200 and f"READ-ONLY · viewing {NAMES[0]}’s space" in page.text, path
+        assert "Your login is read-only" in reviewer.get("/planners?tab=strategies").text
+        assert "read-only" in reviewer.post("/settings/do", data={"action": "account_link", "screen": "broker", "horizon": "swing",
+                                                                  "allocated": "100000"}).headers["location"]
+    finally:
+        with connect() as conn:
+            conn.execute("DELETE FROM app.reviewer_grants WHERE reviewer_id = %s", (ids[NAMES[1]],))
+            conn.execute("UPDATE app.users SET role = 'trader' WHERE username = %s", (NAMES[1],))
+        with user_session(world.owner) as c:
+            c.execute("DELETE FROM usr.account_pairs WHERE label = 'intraday account'")
