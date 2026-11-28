@@ -40,7 +40,6 @@ Gate (code) -> Argus (regime) -> Clio (trade review, ReAct) -> Metis (advisor, T
 | `src/mintvyuha/web/` | Dashboard, Planners, Portfolio, AI Deck, Settings (FastAPI + Jinja2) |
 | `db/` | The database schema, one SQL file per step |
 | `data/kb/` | Seed research records. They are **synthetic**, written for this project |
-| `sample/` | A small sample of market data, enough to run everything below |
 | `recordings/` | Recorded answers of a real model run, for replay without a key |
 | `settings.toml` | Every non-secret setting. Secrets live only in `.env` |
 | `tests/` | The test suite |
@@ -52,6 +51,11 @@ PostgreSQL row-level security. Market data and the strategy catalog are shared.
 
 You need Docker, Python 3.12 and [uv](https://docs.astral.sh/uv/). Nothing below needs an API key.
 
+**Market data is not part of this repository.** Reviewers of the capstone are given a login to the hosted
+application, which runs on the full data. To run the system on your own machine you need a sample folder
+(daily and 5-minute bars as gzipped CSV files, in the layout `sample-export` writes; see
+`src/mintvyuha/data/sample.py`). Ask the author for one, or export your own from a full database.
+
 **1. Install and start the database**
 
 ```bash
@@ -60,11 +64,11 @@ cp .env.example .env
 docker compose up -d
 ```
 
-**2. Create the tables and load the sample data**
+**2. Create the tables and load a sample folder**
 
 ```bash
 uv run python -m mintvyuha.cli db-setup
-uv run python -m mintvyuha.cli sample-load
+uv run python -m mintvyuha.cli sample-load --dir sample
 uv run python -m mintvyuha.cli catalog-publish seiden_sd
 uv run python -m mintvyuha.cli memory-index
 ```
@@ -138,7 +142,7 @@ Spending is capped per run, per user per day and for all users per month (`[agen
 
 ## About the sample and the recording
 
-- The sample holds daily and 5-minute bars for the stocks one backtest traded, from the full database this
+- A sample holds daily and 5-minute bars for the stocks one backtest traded, taken from the full database this
   project was developed on. With fewer stocks to choose from, plans and results differ from the full market.
   If the gate says there are too few trades to judge, the sample is too small for that period.
 - `recordings/run5_review.json` holds the answers of a real model reviewing a run on the **full** database.

@@ -11,6 +11,7 @@ __pycache__/
 # data and generated files (never committed)
 data/private/
 data/raw/
+sample/
 vectordb/
 outputs/
 cache/
@@ -18,9 +19,6 @@ backups/
 *.csv.gz
 *.parquet
 *.dump
-
-# the one exception: the small sample of market data that lets anyone run the system
-!sample/*.csv.gz
 
 # OS / editor
 .DS_Store
