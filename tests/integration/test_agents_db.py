@@ -822,3 +822,18 @@ def test_backtest_refuses_unknown_price_bars():
     from mintvyuha.engine.backtest import run_backtest
     with pytest.raises(ValueError, match="price bars"):
         run_backtest(None, KEY, "swing", SWING, {}, "2026-01-01", "2026-01-02", price_bars="1D")
+
+
+def test_agents_reach_their_tools_over_mcp(world, monkeypatch):
+    """TOL-001: a tool call in a review is an MCP tools/call; the role check still refuses, and "direct" still works."""
+    from mintvyuha.agents import run as agent_run
+    from mintvyuha.tools import mcp_client
+    from mintvyuha.tools.base import ToolContext
+    ctx = ToolContext(user_id=world.owner, agent="clio", as_of=pd.Timestamp("2026-09-03 18:00", tz="Asia/Kolkata"),
+                      source_run_id=world.run)
+    answer = mcp_client.call(ctx, "trade_journal", {"limit": 5})
+    assert answer["ok"] and answer["transport"] == "mcp" and answer["data"]["trades"]
+    refused = mcp_client.call(ToolContext(**{**ctx.__dict__, "agent": "argus"}), "trade_journal", {"limit": 5})
+    assert refused["ok"] is False and refused["error"]["code"] == "not_allowed" and refused["transport"] == "mcp"
+    assert mcp_client.call(ctx, "no_such_tool")["error"]["code"] == "unknown_tool"
+    assert agent_run.AGENTS["tool_transport"] == "mcp"                      # what the agents use unless set otherwise

@@ -265,7 +265,9 @@ def deck_figures(c, run: dict, steps: list[dict]) -> dict:
     live = c.execute(
         "SELECT count(*), COALESCE(sum(llm_calls), 0), COALESCE(sum(cost_usd), 0)::float8, max(agent_run_id) FROM usr.agent_runs "
         "WHERE COALESCE(state->'model_source'->>'kind', 'live') = 'live' AND llm_calls > 0").fetchone()
+    called = [s for s in steps if s["kind"] == "tool"]
     return {"source": ((run["state"] or {}).get("model_source") or {}).get("kind", "live"),
+            "tool_calls": len(called), "mcp_calls": sum(1 for s in called if (s["output"] or {}).get("transport") == "mcp"),
             "live_reviews": live[0], "live_calls": live[1], "live_cost": live[2], "latest_live": live[3],"waiting": counts.get("waiting", 0), "approved": counts.get("approved", 0) + counts.get("approved_with_edit", 0),
             "rejected": counts.get("rejected", 0), "llm_calls": run["llm_calls"], "seconds": run["seconds"] or 0,
             "model_seconds": sum(s["ms"] for s in steps if s["kind"] == "llm") / 1000, "records": records,

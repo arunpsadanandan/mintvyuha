@@ -30,6 +30,7 @@ day_tokens_per_user = 1000000   # works on any service, with or without prices; 
 [agents]
 max_llm_calls = 12        # per run (FSD AGT-007); reaching a limit ends the run in Hold
 max_seconds = 240         # measured 26 Nov: Argus and Clio alone take 42 to 74 seconds with this model
+tool_transport = "mcp"    # how agents reach their tools: "mcp" = as an MCP client of the tool server; "direct" = plain function call
 clio_max_steps = 4        # Thought / Action / Observation rounds
 cooldown_days = 7         # days after a parameter change before the next review
 window_sessions = 30      # the scorecard looks back this many sessions

@@ -19,6 +19,7 @@ from mintvyuha.config import AGENTS, PATHS
 from mintvyuha.data.db import user_session
 import mintvyuha.tools.readers  # noqa: F401  (registers the tools)
 from mintvyuha.tools import base as tools
+from mintvyuha.tools import mcp_client
 from mintvyuha.tools.base import ToolContext, to_plain
 
 T = TypeVar("T", bound=BaseModel)
@@ -81,9 +82,10 @@ class AgentRun:
         ctx = ToolContext(user_id=self.user_id, agent=agent, as_of=self.as_of, horizon=self.horizon,
                           run_id=self.id, source_run_id=self.source_run_id)
         started = time.monotonic()
-        result = tools.call(ctx, name, args)
+        send = mcp_client.call if AGENTS["tool_transport"] == "mcp" else tools.call     # TOL-001: over MCP unless set to "direct"
+        result = send(ctx, name, args)
         if not result["ok"] and result["error"]["code"] == "failed":
-            result = tools.call(ctx, name, args)
+            result = send(ctx, name, args)
         self.log(agent, "tool", name, args or {}, result, int((time.monotonic() - started) * 1000))
         return result
 

@@ -2,8 +2,11 @@
 
 One server process serves ONE agent role for ONE user. Who is acting, the clock and the run are fixed when
 the server starts, from the command line, never from what a model sends. The server lists only the tools
-that role is allowed, and every call goes through the same `call()` the in-process agents use, so the
-role check, the argument check and the user's own database session apply exactly as they do there.
+that role is allowed, and every call ends in the one `call()` of tools/base.py, so the role check, the
+argument check and the user's own database session apply to every caller.
+
+Two kinds of client use it: the agents themselves during a review (tools/mcp_client.py, in-memory transport),
+and any outside MCP client through `mcp-serve` (standard input and output).
 
 Start it with:  python -m mintvyuha.cli mcp-serve --user U --agent A [--run N] [--as-of "YYYY-MM-DD HH:MM"]
 It speaks MCP over standard input and output, which is what MCP clients expect of a local server.
@@ -12,6 +15,7 @@ from __future__ import annotations
 
 import json
 
+import anyio
 import mcp.types as types
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
@@ -27,7 +31,8 @@ def build_server(ctx: ToolContext) -> Server:
             for t in describe(ctx.agent)])
 
     async def call_tool(_request, params: types.CallToolRequestParams) -> types.CallToolResult:
-        result = call(ctx, params.name, params.arguments or {})    # refusals and failures are structured errors
+        # in a worker thread, so a long tool (a backtest takes minutes) does not stop the session's message loop
+        result = await anyio.to_thread.run_sync(call, ctx, params.name, params.arguments or {})
         return types.CallToolResult(content=[types.TextContent(type="text", text=json.dumps(result))],
                                     is_error=not result["ok"])
 
