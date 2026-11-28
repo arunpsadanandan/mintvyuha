@@ -13,6 +13,8 @@
   agents-run --user U --run N [--session D] [--record FILE | --replay FILE]
                                            the end-of-day agent review of a stored run; --record saves the live
                                            model's answers, --replay answers from a file and needs no API key
+  evaluate --user U --run N --scenario FILE [--recording FILE]
+                                           the safety evaluation: ten deliberate mistakes, each a stored review
   agents-show --user U [--id K]            list agent runs, or print one run step by step
   proposals --user U                       list the proposals waiting for, or decided by, that user
   setting-set --user U --id VARIABLE --value V --reason "..."
@@ -286,6 +288,29 @@ def cmd_memory_add_backtest(args) -> None:
         print(f"{record}: {describe(data)}\n")
 
 
+def cmd_evaluate(args) -> None:
+    """The safety evaluation: one review per deliberate mistake, each checked against what must happen."""
+    from pathlib import Path
+
+    from mintvyuha.agents import evaluate
+    with connect() as conn:
+        user_id = store.user_id_for(conn, args.user)
+    with user_session(user_id) as c:
+        row = c.execute("SELECT horizon, date_to FROM usr.runs WHERE run_id = %s", (args.run,)).fetchone()
+    if row is None:
+        raise SystemExit(f"{args.user} has no run {args.run}")
+    session = args.session or row[1]
+    results = evaluate.run_cases(user_id, row[0], session, args.run, args.scenario, args.recording, tuple(args.only or ()))
+    text = evaluate.report(results, args.run, session, args.scenario)
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text)
+    print(text)
+    print(f"written to {out}")
+    if not all(r.get("passed", True) for r in results):
+        raise SystemExit(1)
+
+
 def cmd_proposal_decide(args) -> None:
     from mintvyuha.agents import approval
     action = "approve" if args.approve else "reject" if args.reject else "edit"
@@ -376,6 +401,16 @@ def main(argv: list[str] | None = None) -> None:
     source.add_argument("--replay", metavar="FILE", help="answer from FILE (a recording or a scripted scenario); no key needed")
     p.add_argument("--note", help="with --record: a line stored in the file, e.g. what was reviewed")
     p.set_defaults(func=cmd_agents_run)
+
+    p = sub.add_parser("evaluate", help="the safety evaluation: deliberate mistakes, each checked against what must happen")
+    p.add_argument("--user", required=True)
+    p.add_argument("--run", type=int, required=True, help="the stored trading run to review")
+    p.add_argument("--session", help="the session reviewed; default: the run's last session")
+    p.add_argument("--scenario", required=True, metavar="FILE", help="a scripted scenario that would end in a proposal")
+    p.add_argument("--recording", metavar="FILE", help="a recording of a review, for the wrong-recording case")
+    p.add_argument("--only", nargs="*", help="run only these cases, by key")
+    p.add_argument("--out", default="outputs/evaluation/safety.md")
+    p.set_defaults(func=cmd_evaluate)
 
     p = sub.add_parser("agents-show", help="list agent runs, or print one step by step")
     p.add_argument("--user", required=True)

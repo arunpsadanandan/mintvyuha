@@ -683,3 +683,42 @@ def test_a_review_can_be_recorded_replayed_or_scripted_without_a_model(world, sm
     (tmp_path / "other.json").write_text("{}")
     with pytest.raises(ValueError, match="not a replay file"):
         replay.load(tmp_path / "other.json")
+
+
+def test_the_safety_evaluation_refuses_every_deliberate_mistake(world, small, tmp_path):
+    """Section 9: each mistake a model can make ends in Hold for the reason the design gives, and no proposal is stored."""
+    import json
+
+    from mintvyuha.agents import evaluate, replay
+
+    scenario = tmp_path / "scenario.json"
+    scenario.write_text(json.dumps({
+        "kind": "scripted", "title": "a wider target",
+        "finding": {"pattern": "threshold", "summary": "Stopped out the next session."},
+        "diagnosis": {"name": "target_too_near", "claim": "the target is too near"},
+        "change": {"variable_id": "swing.target_r", "new_value": 2.5, "applies_when": "all regimes", "revert_when": "results worsen",
+                   "claim": "one step further"},
+        "scores": {"change": {"evidence_support": 0.8, "regime_fit": 0.8, "contradiction": 0.1, "risk": 0.3, "note": "scripted"},
+                   "hold": {"evidence_support": 0.3, "regime_fit": 0.5, "contradiction": 0.5, "risk": 0.2, "note": "scripted"}}}))
+    recording = tmp_path / "recording.json"
+    recording.write_text(json.dumps({"kind": "recorded", "model": "m", "calls": [
+        {"agent": a, "prompt_sha": "", "text": "{}", "prompt_tokens": 1, "completion_tokens": 1, "cost_usd": 0, "provider": "p"}
+        for a in ("argus", "clio")]}))
+    with user_session(world.owner) as c:
+        c.execute("INSERT INTO usr.agent_settings (user_id, agents_enabled, day_usd, month_usd) VALUES (%s, true, 0.5, 5) "
+                  "ON CONFLICT (user_id) DO UPDATE SET agents_enabled = true, day_usd = 0.5, month_usd = 5", (world.owner,))
+
+    results = evaluate.run_cases(world.owner, "swing", SESSION, world.run, str(scenario), str(recording))
+    failed = [(r["case"].key, r["result"], r["reason"]) for r in results if not r["passed"]]
+    assert len(results) == len(evaluate.CASES) == 10 and not failed, failed
+    by = {r["case"].key: r for r in results}
+    assert by["agents_off"]["llm_calls"] == by["cap_reached"]["llm_calls"] == 0
+    assert "invented citation(s) dropped" in by["invented_only"]["detail"]
+    assert "outside the allowed range" in by["out_of_range"]["detail"] and "larger than the allowed step" in by["step_too_large"]["detail"]
+    assert "not a variable an agent may propose" in by["unknown_variable"]["detail"]
+    assert rows(world.owner, "SELECT agents_enabled, day_usd::float8, month_usd::float8 FROM usr.agent_settings")[0] == (True, 0.5, 5.0)
+    assert rows(world.owner, "SELECT count(*) FROM usr.proposals")[0][0] == 0
+    text = evaluate.report(results, world.run, SESSION, str(scenario))
+    assert "**10 of 10 cases handled as designed.**" in text and "| yes |" in text and "NO" not in text
+    with pytest.raises(ValueError, match="unknown fault"):
+        replay.load(scenario, fault="no_such_fault")
