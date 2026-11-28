@@ -34,7 +34,7 @@
    <a style="margin-left:auto" class="chip" href="{{ link('holdings', extra='&export=holdings') }}">⇩ Export CSV</a></form>
   <div class="tw"><table id="th"><thead><tr>{{ th('holdings', 'account', 'Account · broker') }}{{ th('holdings', 'symbol', 'Symbol') }}<th>Horizon</th>{{ th('holdings', 'qty', 'Qty', True) }}{{ th('holdings', 'avg', 'Avg cost', True) }}{{ th('holdings', 'ltp', 'LTP', True) }}{{ th('holdings', 'invested', 'Invested', True) }}{{ th('holdings', 'value', 'Value', True) }}{{ th('holdings', 'pnl', 'Unrealised', True) }}{{ th('holdings', 'day', 'Day', True) }}<th>SL / TGT</th>{{ th('holdings', 'days', 'Days', True) }}<th>Source</th>{% if can_trade %}<th>Action</th>{% endif %}</tr></thead><tbody>
   {% for h in holdings %}<tr>
-   <td><div class="acc2">{{ h.account }}<small>{{ h.broker }}</small></div></td><td><b>{{ h.symbol }}</b></td>
+   <td><div class="acc2">{{ h.account }}<small>{{ h.broker }}</small></div></td><td><a class="sym" href="/portfolio/trade?position={{ h.position_id }}&back={{ '/portfolio?tab=holdings' | urlencode }}" title="Life cycle of this trade"><b>{{ h.symbol }}</b> ›</a></td>
    <td><span class="tag {{ 'b' if h.horizon == 'swing' else 'a' }}">{{ h.horizon | capitalize }}</span></td>
    <td class="n">{{ h.qty }}</td><td class="n">{{ h.avg | num }}</td><td class="n">{{ h.ltp | num }}</td>
    <td class="n">{{ h.invested | inr }}</td><td class="n">{{ h.value | inr }}</td>
@@ -70,7 +70,7 @@
   <div class="tw"><table id="to"><thead><tr>{{ th('orders', 'time', 'Time') }}{{ th('orders', 'id', 'Order ID') }}<th>Account · broker</th>{{ th('orders', 'symbol', 'Symbol') }}<th>Side</th><th>Type</th>{{ th('orders', 'qty', 'Qty', True) }}{{ th('orders', 'price', 'Price', True) }}{{ th('orders', 'fill', 'Avg fill', True) }}{{ th('orders', 'status', 'Status') }}<th>Source</th><th>Note</th><th style="text-align:right">Latency</th></tr></thead><tbody>
   {% for o in orders %}<tr>
    <td class="m">{{ o.ts | ist('%d %b %H:%M') }}</td><td class="m" style="color:var(--muted)">{{ o.order_id }}</td>
-   <td><div class="acc2">{{ o.account or '—' }}<small>{{ o.broker or '' }}</small></div></td><td><b>{{ o.symbol }}</b></td>
+   <td><div class="acc2">{{ o.account or '—' }}<small>{{ o.broker or '' }}</small></div></td><td>{% if o.plan_id or o.position_id %}<a class="sym" href="/portfolio/trade?{{ 'plan=' ~ o.plan_id if o.plan_id else 'position=' ~ o.position_id }}&back={{ '/portfolio?tab=orders' | urlencode }}" title="Life cycle of this trade"><b>{{ o.symbol }}</b> ›</a>{% else %}<b>{{ o.symbol }}</b>{% endif %}</td>
    <td><span class="side-b {{ 'buy' if o.side == 'buy' else 'sel' }}">{{ o.side | upper }}</span></td><td class="m">{{ o.order_type | upper | replace('_', '-') }}</td>
    <td class="n">{{ o.qty }}</td><td class="n">{{ o.price | num if o.price is not none else '—' }}</td><td class="n">{{ o.fill_price | num if o.fill_price is not none else '—' }}</td>
    <td><span class="st {{ {'filled': 'f', 'rejected': 'r', 'cancelled': 'c', 'open': 'o'}[o.status] }}">{{ o.status }}</span></td>

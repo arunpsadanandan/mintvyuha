@@ -9,7 +9,7 @@ from typing import Any, Callable
 
 import pandas as pd
 
-from mintvyuha.data.bars import (IST, load_daily_range, load_session, slice_as_of, trading_days,
+from mintvyuha.data.bars import (IST, TABLES, load_daily_range, load_session, slice_as_of, trading_days,
                                  weekly_from_daily)
 from mintvyuha.engine.candles import add_candle_measures
 from mintvyuha.engine.planner import build_plans, in_universe
@@ -44,6 +44,9 @@ def _scan_symbol(task) -> tuple[str, dict[int, list]]:
     return symbol, found
 
 
+PRICE_BARS = ("5M", "15M", "1H")
+
+
 def close_and_atr(daily: pd.DataFrame, session, period: int = 14) -> tuple[float, float] | None:
     """The session's daily close and the average true range of the last `period` daily bars up to it."""
     as_of = pd.Timestamp(session).tz_localize(IST) + CLOSE
@@ -55,7 +58,11 @@ def close_and_atr(daily: pd.DataFrame, session, period: int = 14) -> tuple[float
 
 def run_backtest(conn, strategy_key: str, horizon: str, s: HorizonSettings, params: dict[str, Any],
                  date_from, date_to, workers: int = 4, drawdown_stop: bool = True,
-                 say: Callable[[str], None] = print) -> tuple[Simulator, dict]:
+                 say: Callable[[str], None] = print, price_bars: str = "5M") -> tuple[Simulator, dict]:
+    """`price_bars`: the intraday bars the price monitor steps through to fill entries and exits. 5M is the
+    finest stored; 15M or 1H let a period be run for which no 5-minute bars exist, with coarser fills."""
+    if price_bars not in PRICE_BARS:
+        raise ValueError(f"price bars must be one of {', '.join(PRICE_BARS)}")
     strategy = registry.get(strategy_key)
     needs = strategy.timeframes(horizon, params)
     if {n.timeframe for n in needs} - DAILY_ONLY:
@@ -67,6 +74,11 @@ def run_backtest(conn, strategy_key: str, horizon: str, s: HorizonSettings, para
         raise ValueError("no trading sessions in that range, or no earlier session to plan from")
     previous = {d: days[days.index(d) - 1] for d in sessions}
     cutoffs = [pd.Timestamp(previous[d]).tz_localize(IST) + CLOSE for d in sessions]
+
+    first, last = conn.execute(f"SELECT min(ts)::date, max(ts)::date FROM {TABLES[price_bars]}").fetchone()
+    if first is None or sessions[0] < first or sessions[-1] > last:
+        raise ValueError(f"{price_bars} bars are stored from {first} to {last}, which does not cover {sessions[0]} to "
+                         f"{sessions[-1]}; choose another period or other price bars (--bars)")
 
     longest = max(n.lookback_days for n in needs)
     say(f"loading daily bars ({longest} days of history before {sessions[0]}) ...")
@@ -89,7 +101,7 @@ def run_backtest(conn, strategy_key: str, horizon: str, s: HorizonSettings, para
         funnel.pop("dropped")
         funnels.append({"session": str(session), **funnel})
         symbols = sorted({p.symbol for p in plans} | set(sim.open))
-        intraday = load_session(conn, "5M", session, symbols)
+        intraday = load_session(conn, price_bars, session, symbols)
         closes = {}
         for sym in symbols:
             pair = close_and_atr(daily[sym], session) if sym in daily else None
@@ -100,4 +112,4 @@ def run_backtest(conn, strategy_key: str, horizon: str, s: HorizonSettings, para
                   else " FROZEN" if sim.strategies.get(strategy_key, {}).get("frozen") else "")
         say(f"{session}  watch-list {len(plans):3d}  open {len(sim.open):2d}  closed {len(sim.closed):3d}  "
             f"equity {sim.equity_curve[-1][1]:,.0f}{frozen}")
-    return sim, {"sessions": [str(d) for d in sessions], "funnels": funnels}
+    return sim, {"sessions": [str(d) for d in sessions], "funnels": funnels, "price_bars": price_bars}

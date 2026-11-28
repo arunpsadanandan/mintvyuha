@@ -799,3 +799,26 @@ def test_reviewer_banner_legends_and_linking_an_account(world):
             conn.execute("UPDATE app.users SET role = 'trader' WHERE username = %s", (NAMES[1],))
         with user_session(world.owner) as c:
             c.execute("DELETE FROM usr.account_pairs WHERE label = 'intraday account'")
+
+
+def test_picks_and_trade_life_cycle(world):
+    """PLN-060 / PRT-006: the picks of a run by strategy, and one pick's life cycle from plan to exit."""
+    from mintvyuha.web import queries
+    with user_session(world.owner) as c:
+        run = next(r for r in queries.runs(c) if r["run_id"] == world.run)
+        days = queries.pick_sessions(c, run)
+        rows, total, counts = queries.picks(c, run, None, status="entered")
+        assert days and total == counts["entered"] == 6 and all(r["status"] == "entered" for r in rows)
+        found = queries.trade(c, plan_id=rows[0]["plan_id"])
+        assert found["steps"][0]["kind"] == "plan" and found["position"] is not None
+        assert [s["kind"] for s in found["steps"]].count("entry") == 1 and found["steps"][-1]["kind"] == "exit"
+        assert queries.trade(c, position_id=found["position"]["position_id"])["plan"]["plan_id"] == rows[0]["plan_id"]
+        assert queries.trade(c, plan_id=-1) is None
+    with user_session(world.other) as c:                       # another user sees none of it
+        assert queries.trade(c, plan_id=rows[0]["plan_id"]) is None
+
+
+def test_backtest_refuses_unknown_price_bars():
+    from mintvyuha.engine.backtest import run_backtest
+    with pytest.raises(ValueError, match="price bars"):
+        run_backtest(None, KEY, "swing", SWING, {}, "2026-01-01", "2026-01-02", price_bars="1D")

@@ -51,6 +51,8 @@ def indian(number: float, decimals: int = 0) -> str:
     return ("-" if number < 0 else "") + text + (f".{frac}" if decimals else "")
 
 
+# the newest change among the static files: added to their links so a browser never shows a page with an old stylesheet
+templates.env.globals["asset"] = int(max(f.stat().st_mtime for f in (HERE / "static").iterdir()))
 templates.env.filters["inr"] = lambda n: ("-" if n < 0 else "") + "₹" + indian(abs(n))
 templates.env.filters["signed_inr"] = lambda n: ("+" if n >= 0 else "−") + "₹" + indian(abs(n))
 templates.env.filters["num"] = lambda n, d=2: indian(n, d)
@@ -198,6 +200,20 @@ def portfolio(request: Request, tab: str | None = None, run: int | None = None, 
     return response
 
 
+@app.get("/portfolio/trade", response_class=HTMLResponse)
+def trade(request: Request, plan: int | None = None, position: int | None = None, back: str = "/portfolio"):
+    """One pick's life cycle: planned, ordered, entered, every stop and target move, exit (PRT-006)."""
+    user = signed_in(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    with user_session(user["user_id"]) as c:
+        found = queries.trade(c, plan, position)
+    if found is None:
+        return RedirectResponse("/portfolio", status_code=303)
+    back = back if back.startswith("/") and not back.startswith("//") else "/portfolio"
+    return page(request, user, "planners" if back.startswith("/planners") else "portfolio", "trade.html", t=found, back=back)
+
+
 def csv_file(name: str, columns: tuple, rows: list[dict]) -> Response:
     """Export CSV (PRT-003, PRT-021): the filtered rows, all of them, not only the page on screen."""
     buffer = io.StringIO()
@@ -264,11 +280,12 @@ def _planner_note(tab: str, text: str, key: str = "") -> RedirectResponse:
 
 
 @app.get("/planners", response_class=HTMLResponse)
-def planners(request: Request, tab: str = "swing", key: str = "", note: str | None = None):
+def planners(request: Request, tab: str = "swing", key: str = "", note: str | None = None, session: str = "",
+             strategy: str = "", status: str = "", q: str = "", offset: int = 0):
     user = signed_in(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
-    tab = tab if tab in ("intraday", "swing", "strategies") else "swing"
+    tab = tab if tab in ("intraday", "swing", "strategies", "picks") else "swing"
     with user_session(user["user_id"]) as c:
         all_runs = queries.runs(c)
         chosen = viewed(request, all_runs)
@@ -276,7 +293,14 @@ def planners(request: Request, tab: str = "swing", key: str = "", note: str | No
         context = {"runs": all_runs, "run": chosen, "tab": tab, "note": note, "catalog": listing,
                    "versions": {h: (c.execute("SELECT max(version_no) FROM usr.horizon_versions WHERE horizon = %s",
                                               (h,)).fetchone()[0] or 0) for h in ("intraday", "swing")}}
-        if tab == "strategies":
+        if tab == "picks":
+            days = queries.pick_sessions(c, chosen) if chosen else []
+            day = next((d for d in days if str(d) == session), None) if session != "all" else None
+            day = day or (days[0] if days and session != "all" else None)
+            found, total, counts = queries.picks(c, chosen, day, strategy, status, q, max(0, offset)) if chosen else ([], 0, {})
+            context.update(picks=found, pick_total=total, pick_counts=counts, pick_days=days, pick_day=day, offset=max(0, offset),
+                           page_size=queries.PAGE, f={"strategy": strategy, "status": status, "q": q})
+        elif tab == "strategies":
             first = (listing["enabled"] or listing["available"] or [{"key": ""}])[0]["key"]
             context["s"] = planner.strategy_page(c, key or first)
             context["mine"] = bool(context["s"]) and any(e["key"] == context["s"]["key"] for e in listing["enabled"])

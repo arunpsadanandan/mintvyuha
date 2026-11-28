@@ -1,14 +1,18 @@
 """What the pages read. Every function takes a user_session connection, so it returns only rows that user may see."""
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
+
+IST = ZoneInfo("Asia/Kolkata")
 
 PAGE = 100          # rows rendered at once (FSD WEB-012)
 
 
 def runs(c) -> list[dict]:
     rows = c.execute(
-        "SELECT run_id, kind, horizon, strategy_key, date_from, date_to, summary FROM usr.runs ORDER BY run_id DESC"
+        "SELECT run_id, kind, horizon, strategy_key, date_from, date_to, summary, started_at FROM usr.runs ORDER BY run_id DESC"
     ).fetchall()
-    return [dict(zip(("run_id", "kind", "horizon", "strategy_key", "date_from", "date_to", "summary"), r)) for r in rows]
+    return [dict(zip(("run_id", "kind", "horizon", "strategy_key", "date_from", "date_to", "summary", "started_at"), r)) for r in rows]
 
 
 def holdings(c, run: dict) -> list[dict]:
@@ -92,10 +96,10 @@ def orders(c, run: dict, offset: int = 0, q: str = "", side: str = "", status: s
     order = f"{ORDER_SORTS.get(sort, 'o.ts')} {'ASC' if direction == 'asc' else 'DESC'} NULLS LAST, o.order_id DESC"
     rows = c.execute(
         "SELECT o.order_id, o.ts, o.symbol, o.side, o.order_type, o.qty, o.price::float8, o.fill_price::float8, o.status, o.source, "
-        "o.note, ap.label, ap.broker " + joins + f" ORDER BY {order}" + (" LIMIT %s OFFSET %s" if limit else ""),
+        "o.note, ap.label, ap.broker, o.plan_id, o.position_id " + joins + f" ORDER BY {order}" + (" LIMIT %s OFFSET %s" if limit else ""),
         args + ([limit, offset] if limit else [])).fetchall()
     keys = ("order_id", "ts", "symbol", "side", "order_type", "qty", "price", "fill_price", "status", "source", "note",
-            "account", "broker")
+            "account", "broker", "plan_id", "position_id")
     return [dict(zip(keys, r)) for r in rows], total
 
 
@@ -248,7 +252,12 @@ def deck_figures(c, run: dict, steps: list[dict]) -> dict:
     counts = dict(c.execute("SELECT status, count(*) FROM usr.proposals WHERE created_at >= now() - interval '30 days' "
                             "GROUP BY status").fetchall())
     records = next((len(s["output"].get("records", [])) for s in steps if s["name"] == "retrieval"), 0)
-    return {"waiting": counts.get("waiting", 0), "approved": counts.get("approved", 0) + counts.get("approved_with_edit", 0),
+    # every review the live model answered, so a scripted or recorded review on screen is not read as "no model used"
+    live = c.execute(
+        "SELECT count(*), COALESCE(sum(llm_calls), 0), COALESCE(sum(cost_usd), 0)::float8, max(agent_run_id) FROM usr.agent_runs "
+        "WHERE COALESCE(state->'model_source'->>'kind', 'live') = 'live' AND llm_calls > 0").fetchone()
+    return {"source": ((run["state"] or {}).get("model_source") or {}).get("kind", "live"),
+            "live_reviews": live[0], "live_calls": live[1], "live_cost": live[2], "latest_live": live[3],"waiting": counts.get("waiting", 0), "approved": counts.get("approved", 0) + counts.get("approved_with_edit", 0),
             "rejected": counts.get("rejected", 0), "llm_calls": run["llm_calls"], "seconds": run["seconds"] or 0,
             "model_seconds": sum(s["ms"] for s in steps if s["kind"] == "llm") / 1000, "records": records,
             "cost": run["cost_usd"], "steps": len(steps),
@@ -441,3 +450,108 @@ def tree_layout(diagnoses: list[dict], proposal: dict | None) -> dict:
             for j, n in enumerate(leaves)]})
         row += span
     return {"diagnoses": out, "rows": max(1, row - 1)}
+
+
+# ----------------------------------------------------------------------------- picks and one trade's life cycle
+def pick_sessions(c, run: dict) -> list:
+    return [r[0] for r in c.execute("SELECT DISTINCT session FROM usr.plans WHERE run_id = %s ORDER BY 1 DESC", (run["run_id"],))]
+
+
+def picks(c, run: dict, session=None, strategy: str = "", status: str = "", q: str = "", offset: int = 0) -> tuple[list[dict], int, dict]:
+    """The stocks each strategy picked for a session of the run, with what became of each (PLN-060). Returns the
+    page of rows, the number that match, and the count per status for the session."""
+    where, args = ["pl.run_id = %s"], [run["run_id"]]
+    if session:
+        where.append("pl.session = %s")
+        args.append(session)
+    counts = dict(c.execute(f"SELECT pl.status, count(*) FROM usr.plans pl WHERE {' AND '.join(where)} GROUP BY 1", args).fetchall())
+    for column, value in (("pl.strategy_key", strategy), ("pl.status", status)):
+        if value:
+            where.append(f"{column} = %s")
+            args.append(value)
+    if q:
+        where.append("pl.symbol ILIKE %s")
+        args.append(f"%{q}%")
+    total = c.execute(f"SELECT count(*) FROM usr.plans pl WHERE {' AND '.join(where)}", args).fetchone()[0]
+    rows = c.execute(
+        "SELECT pl.plan_id, pl.session, pl.rank, pl.symbol, pl.strategy_key, pl.horizon, pl.direction, pl.entry::float8, pl.stop::float8, "
+        "pl.target::float8, pl.qty, pl.risk_per_share::float8, pl.score::float8, pl.status, pl.status_reason, "
+        "po.position_id, po.entry_ts, po.exit_ts, po.exit_reason, po.pnl::float8, po.pnl_r::float8, po.status "
+        f"FROM usr.plans pl LEFT JOIN usr.positions po USING (plan_id) WHERE {' AND '.join(where)} "
+        "ORDER BY pl.session DESC, (pl.status = 'entered') DESC, pl.rank NULLS LAST, pl.symbol LIMIT %s OFFSET %s",
+        args + [PAGE, offset]).fetchall()
+    keys = ("plan_id", "session", "rank", "symbol", "strategy_key", "horizon", "direction", "entry", "stop", "target", "qty",
+            "risk", "score", "status", "reason", "position_id", "entry_ts", "exit_ts", "exit_reason", "pnl", "pnl_r", "position_status")
+    out = [dict(zip(keys, r)) for r in rows]
+    for r in out:
+        r["rr"] = abs(r["target"] - r["entry"]) / r["risk"] if r["risk"] else None
+    return out, total, counts
+
+
+def trade(c, plan_id: int | None = None, position_id: int | None = None) -> dict | None:
+    """Everything recorded about one pick, in time order: planned, ordered, entered, each stop and target move, exit."""
+    if plan_id is None and position_id is not None:
+        row = c.execute("SELECT plan_id FROM usr.positions WHERE position_id = %s", (position_id,)).fetchone()
+        plan_id = row[0] if row else None
+    if plan_id is None:
+        return None
+    plan = c.execute(
+        "SELECT plan_id, run_id, session, horizon, strategy_key, symbol, direction, entry::float8, stop::float8, target::float8, qty, "
+        "risk_per_share::float8, score::float8, rank, status, status_reason, snapshot FROM usr.plans WHERE plan_id = %s", (plan_id,)).fetchone()
+    if plan is None:
+        return None
+    p = dict(zip(("plan_id", "run_id", "session", "horizon", "strategy_key", "symbol", "direction", "entry", "stop", "target", "qty",
+                  "risk", "score", "rank", "status", "reason", "snapshot"), plan))
+    pos = c.execute(
+        "SELECT position_id, qty, entry_price::float8, entry_ts, initial_stop::float8, stop::float8, target::float8, "
+        "risk_per_share::float8, sessions_held, status, exit_price::float8, exit_ts, exit_reason, charges::float8, pnl::float8, "
+        "pnl_r::float8 FROM usr.positions WHERE plan_id = %s", (plan_id,)).fetchone()
+    position = dict(zip(("position_id", "qty", "entry_price", "entry_ts", "initial_stop", "stop", "target", "risk", "days", "status",
+                         "exit_price", "exit_ts", "exit_reason", "charges", "pnl", "pnl_r"), pos)) if pos else None
+    steps = [{"ts": None, "day": p["session"], "kind": "plan", "title": "Planned",
+              "text": f"{p['strategy_key']} ranked it {p['rank'] if p['rank'] is not None else '—'} for {p['session']:%d %b}: "
+                      f"{p['direction']} {p['qty']} at {p['entry']:,.2f}, stop {p['stop']:,.2f}, target {p['target']:,.2f}"
+                      + (f", score {p['score']:g}" if p["score"] is not None else "")}]
+    for ts, side, kind, qty, price, fill, status, source, note in c.execute(
+            "SELECT ts, side, order_type, qty, price::float8, fill_price::float8, status, source, note FROM usr.orders "
+            "WHERE plan_id = %s OR position_id = %s ORDER BY ts, order_id", (plan_id, position["position_id"] if position else None)):
+        entry = source == "plan_entry"
+        title = {"filled": "Entered" if entry else "Exit filled", "rejected": "Entry refused" if entry else "Order refused",
+                 "cancelled": "Entry cancelled" if entry else "Order cancelled", "open": "Order open"}.get(status, status)
+        steps.append({"ts": ts, "kind": "entry" if entry and status == "filled" else "exit" if status == "filled" else "refused",
+                      "title": title, "text": f"{side} {qty} · {kind.replace('_', '-')} · {source.replace('_', ' ')}"
+                                             + (f" · order price {price:,.2f}" if price is not None else "")
+                                             + (f" · filled at {fill:,.2f}" if fill is not None else "") + (f" · {note}" if note else "")})
+    if position:
+        for ts, kind, old, new, reason in c.execute(
+                "SELECT ts, kind, old_value::float8, new_value::float8, reason FROM usr.position_events WHERE position_id = %s "
+                "ORDER BY ts, event_id", (position["position_id"],)):
+            steps.append({"ts": ts, "kind": "stop" if kind == "stop_moved" else "target",
+                          "title": "Stop trailed" if kind == "stop_moved" else "Target expanded",
+                          "text": f"{old:,.2f} → {new:,.2f}" + (f" · {reason}" if reason else "")})
+    if p["status"] != "entered":
+        steps.append({"ts": None, "day": p["session"], "kind": "refused", "title": p["status"].replace("_", " ").capitalize(),
+                      "text": p["reason"] or "the entry price was not reached in the session"})
+    first = steps[0]
+    rest = sorted(steps[1:], key=lambda s: (s["ts"] is None, s["ts"] or datetime.max.replace(tzinfo=IST)))
+    moves = {"stop": sum(1 for s in steps if s["kind"] == "stop"), "target": sum(1 for s in steps if s["kind"] == "target")}
+    facts, checks = _snapshot(p["snapshot"] or {})
+    return {"plan": p, "position": position, "steps": [first] + rest, "moves": moves, "facts": facts, "checks": checks}
+
+
+def _snapshot(snapshot: dict, prefix: str = "") -> tuple[list[tuple[str, Any]], list[dict]]:
+    """What a strategy stored with its plan, made flat for a table: single values as (name, value), and any list of
+    rule checks ({rule, value, threshold, passed}) on its own. Nothing here knows a particular strategy's fields."""
+    facts, checks = [], []
+    for key, value in snapshot.items():
+        name = f"{prefix}{key}".replace("_", " ")
+        if isinstance(value, dict):
+            inner, found = _snapshot(value, "" if not prefix and len(snapshot) <= 3 else f"{name} · ")
+            facts += inner
+            checks += found
+        elif isinstance(value, list) and value and all(isinstance(v, dict) and "rule" in v for v in value):
+            checks += value
+        elif value is not None and not isinstance(value, list):
+            facts.append((name, round(value, 4) if isinstance(value, float) else value))
+    return facts, checks
+

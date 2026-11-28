@@ -423,12 +423,12 @@ def backtest_change(ctx: ToolContext, c, a: BacktestArgs) -> dict:
     parameter is changed: the new value exists only inside this test."""
     run = c.execute(
         "SELECT r.strategy_key, r.horizon, r.date_from, r.date_to, r.summary->>'drawdown_stop', sv.param_values, "
-        "hv.setting_values FROM usr.runs r JOIN usr.strategy_versions sv ON sv.version_id = r.strategy_version_id "
+        "hv.setting_values, COALESCE(r.summary->>'price_bars', '5M') FROM usr.runs r JOIN usr.strategy_versions sv ON sv.version_id = r.strategy_version_id "
         "JOIN usr.horizon_versions hv ON hv.version_id = r.horizon_version_id WHERE r.user_id = %s AND r.run_id = %s",
         (ctx.user_id, ctx.source_run_id)).fetchone()
     if run is None:
         raise ToolError("no_run", "there is no stored run under review to compare with")
-    strategy_key, horizon, date_from, date_to, stop, param_values, setting_values = run
+    strategy_key, horizon, date_from, date_to, stop, param_values, setting_values, price_bars = run
     owner, _, key = a.variable_id.partition(".")
     strategy_registry.load_plugins()
     strategy = strategy_registry.get(strategy_key)
@@ -447,7 +447,8 @@ def backtest_change(ctx: ToolContext, c, a: BacktestArgs) -> dict:
     clock_day = ctx.as_of.tz_convert(IST).date()               # never test on data after the run's clock
     date_to = min(date_to, clock_day)
     sim, _ = run_backtest(c, strategy_key, horizon, settings, params, date_from, date_to,
-                          workers=AGENTS["backtest_workers"], drawdown_stop=(stop != "off"), say=lambda *_: None)
+                          workers=AGENTS["backtest_workers"], drawdown_stop=(stop != "off"), say=lambda *_: None,
+                          price_bars=price_bars)             # the same price bars as the run it is compared with
     variant = [{"entry_date": pd.Timestamp(t.entry_ts).tz_convert(IST).date(), "pnl_r": float(t.pnl_r)} for t in sim.closed]
     baseline = [{"entry_date": d, "pnl_r": r} for d, r in c.execute(
         "SELECT (entry_ts AT TIME ZONE 'Asia/Kolkata')::date, pnl_r::float8 FROM usr.positions "

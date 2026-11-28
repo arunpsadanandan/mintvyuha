@@ -67,7 +67,7 @@ def cmd_backtest(args) -> None:
     with connect() as conn:                                   # market data is shared: system connection
         sim, extra = run_backtest(conn, strategy.key, args.horizon, settings, params,
                                   args.date_from, args.date_to, workers=args.workers,
-                                  drawdown_stop=not args.no_drawdown_stop)
+                                  drawdown_stop=not args.no_drawdown_stop, price_bars=args.bars)
 
     with user_session(user_id) as c:                          # results go into the user's own space
         run_id = store.save_run(c, user_id, kind="backtest", horizon=args.horizon, strategy_key=strategy.key,
@@ -389,6 +389,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--to", dest="date_to", required=True, help="last session, YYYY-MM-DD")
     p.add_argument("--strategy", help="strategy key; default: the only registered one")
     p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--bars", default="5M", choices=["5M", "15M", "1H"],
+                   help="intraday bars the price monitor steps through (default 5M; coarser bars reach further back)")
     p.add_argument("--no-drawdown-stop", action="store_true",
                    help="trade the whole period: do not freeze a strategy on drawdown")
     p.set_defaults(func=cmd_backtest)

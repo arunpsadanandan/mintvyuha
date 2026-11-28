@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}{{ t.plan.symbol }}{% endblock %}
+{% block heading %}{{ t.plan.symbol }}{% endblock %}
+{% block sub %}life cycle of one pick · run {{ t.plan.run_id }} · {{ t.plan.strategy_key }} · {{ t.plan.horizon }}{% endblock %}
+{% block body %}
+{% set p = t.plan %}{% set pos = t.position %}
+<div style="margin-bottom:12px"><a class="btn sm" href="{{ back }}">← Back</a></div>
+<div class="r6">
+ <div class="tile"><div class="l">Planned for</div><div class="v">{{ p.session.strftime('%d %b') }}</div><div class="d">rank {{ p.rank if p.rank is not none else '—' }}{% if p.score is not none %} · score {{ '%g' | format(p.score) }}{% endif %} · {{ p.direction }}</div></div>
+ <div class="tile"><div class="l">Entry</div><div class="v">{{ (pos.entry_price if pos else p.entry) | num }}</div><div class="d">{% if pos %}{{ pos.entry_ts | ist('%d %b %H:%M') }} · planned {{ p.entry | num }}{% else %}not entered{% endif %}</div></div>
+ <div class="tile"><div class="l">Stop-loss</div><div class="v">{{ (pos.stop if pos else p.stop) | num }}</div><div class="d">{% if pos %}first stop {{ pos.initial_stop | num }} · trailed {{ t.moves.stop }} time{{ 's' if t.moves.stop != 1 }}{% else %}planned{% endif %}</div></div>
+ <div class="tile"><div class="l">Target</div><div class="v">{{ (pos.target if pos else p.target) | num }}</div><div class="d">{% if pos %}first target {{ p.target | num }} · expanded {{ t.moves.target }} time{{ 's' if t.moves.target != 1 }}{% else %}planned{% endif %}</div></div>
+ <div class="tile"><div class="l">Exit</div><div class="v">{% if pos and pos.exit_price is not none %}{{ pos.exit_price | num }}{% else %}—{% endif %}</div><div class="d">{% if pos and pos.exit_ts %}{{ pos.exit_ts | ist('%d %b %H:%M') }} · {{ (pos.exit_reason or '') | replace('_', ' ') }}{% elif pos %}still open at the end of the run{% else %}—{% endif %}</div></div>
+ <div class="tile"><div class="l">Result</div>{% if pos and pos.pnl is not none %}<div class="v {{ 'up' if pos.pnl >= 0 else 'down' }}">{{ pos.pnl | signed_inr }}</div><div class="d">{{ '%+.2f' | format(pos.pnl_r) }}R · {{ pos.qty }} shares · {{ pos.days }} session{{ 's' if pos.days != 1 }} held</div>{% else %}<div class="v" style="color:var(--faint)">—</div><div class="d">{{ p.status | replace('_', ' ') }}</div>{% endif %}</div>
+</div>
+<div class="grid" style="grid-template-columns:1.5fr 1fr">
+ <div class="card"><div class="ch"><h3>Life cycle</h3><span class="meta">{{ t.steps | length }} recorded steps, oldest first</span></div>
+  <div class="tlwrap" style="height:auto;max-height:none"><div class="tl">
+  {% for s in t.steps %}{% set colour = {'plan': '#8b98a5', 'entry': '#3b82f6', 'stop': '#f59e0b', 'target': '#22c55e', 'exit': '#a78bfa', 'refused': '#ef4444'}[s.kind] %}
+   <div class="step" style="margin-bottom:10px"><div class="ic" style="background:{{ colour }}">{{ {'plan': 'P', 'entry': 'E', 'stop': 'S', 'target': 'T', 'exit': 'X', 'refused': '!'}[s.kind] }}</div>
+    <div class="who">{{ s.title }}<span class="t">{{ s.ts | ist('%d %b %Y %H:%M') if s.ts else s.day.strftime('%d %b %Y') }}</span></div>
+    <div class="body">{{ s.text }}</div></div>{% endfor %}
+  </div></div>
+  <div class="legend"><b>Legend</b><span><span class="k">P</span> planned</span><span><span class="k">E</span> entered</span><span><span class="k">S</span> stop-loss trailed</span><span><span class="k">T</span> target expanded</span><span><span class="k">X</span> exit</span><span><span class="k">R</span> one unit of risk: what the trade loses if its first stop is hit</span></div>
+ </div>
+ <div class="card"><div class="ch"><h3>What the strategy saw</h3><span class="meta">stored with the plan</span></div>
+  {% if t.checks %}<div class="tw"><table><thead><tr><th>Rule</th><th style="text-align:right">Value</th><th>Needed</th><th></th></tr></thead><tbody>
+   {% for k in t.checks %}<tr><td>{{ k.rule }}</td><td class="n">{{ k.value }}</td><td class="m">{{ k.threshold }}</td><td><span class="st {{ 'f' if k.passed else 'r' }}">{{ 'passed' if k.passed else 'failed' }}</span></td></tr>{% endfor %}</tbody></table></div>{% endif %}
+  <div class="cb">{% if t.facts %}<details {{ 'open' if not t.checks }}><summary style="cursor:pointer;color:var(--muted)">All {{ t.facts | length }} stored values</summary><table class="pt">{% for k, v in t.facts %}<tr><td style="color:var(--muted)">{{ k }}</td><td class="m" style="text-align:right;white-space:normal">{{ v }}</td></tr>{% endfor %}</table></details>
+   {% else %}<span style="color:var(--muted)">Nothing was stored with this plan.</span>{% endif %}</div>
+ </div>
+</div>
+{% endblock %}

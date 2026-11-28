@@ -367,3 +367,4 @@ div.pt tr.grp td:last-child{text-align:left}
 .legend{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;padding:9px 14px;border-top:1px solid var(--line);font-size:11.5px;color:var(--muted)}
 .legend b{color:var(--text);font-weight:600;margin-right:2px}.legend .k{font:600 11px var(--mono);color:#c9d4de}
 .adminnote{padding:8px 14px;border-bottom:1px solid var(--line);font-size:11.5px;color:#f3dba0;background:#1d1606;line-height:1.5}
+a.sym{color:var(--text);text-decoration:none}a.sym:hover b{color:#93c5fd}

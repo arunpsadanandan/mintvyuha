@@ -9,10 +9,39 @@
  <a class="{{ 'on' if tab == 'intraday' }}" href="?tab=intraday">Intraday<b>{{ 'v' ~ versions.intraday if versions.intraday else 'defaults' }}</b></a>
  <a class="{{ 'on' if tab == 'swing' }}" href="?tab=swing">Swing<b>{{ 'v' ~ versions.swing if versions.swing else 'defaults' }}</b></a>
  <a class="{{ 'on' if tab == 'strategies' }}" href="?tab=strategies">Strategies<b>{{ catalog.enabled | length }}</b></a>
+ <a class="{{ 'on' if tab == 'picks' }}" href="?tab=picks">Picks<b>by strategy</b></a>
 </div>
 {% if note %}<div class="alert note" style="margin-top:12px">{{ note }}</div>{% endif %}
 
-{% if tab != 'strategies' %}
+{% if tab == 'picks' %}
+<div class="hstrip"><h2>Picks</h2><span class="pk">the stocks each strategy picked for a session, and what became of each</span><span class="sp"></span>
+ {% if run %}<span class="pk">run {{ run.run_id }} · {{ run.horizon }} · {{ run.date_from.strftime('%d %b') }} to {{ run.date_to.strftime('%d %b') }}</span>{% endif %}</div>
+{% if not run %}<div class="sec"><div class="fg" style="color:var(--muted)">No run is stored yet, so there are no picks to show.</div></div>{% else %}
+{% macro plink(extra='') %}?tab=picks&session={{ pick_day or 'all' }}{% for k, v in f.items() %}{% if v %}&{{ k }}={{ v | urlencode }}{% endif %}{% endfor %}{{ extra }}{% endmacro %}
+<div class="card">
+ <form class="tb" method="get"><input type="hidden" name="tab" value="picks">
+  <label class="chip on">Session <select name="session" onchange="this.form.submit()"><option value="all" {{ 'selected' if not pick_day }}>All sessions</option>{% for d in pick_days %}<option value="{{ d }}" {{ 'selected' if d == pick_day }}>{{ d.strftime('%d %b %Y') }}</option>{% endfor %}</select></label>
+  <label class="chip {{ 'on' if f.strategy }}">Strategy <select name="strategy" onchange="this.form.submit()"><option value="">All</option>{% for e in catalog.enabled + catalog.available %}<option value="{{ e.key }}" {{ 'selected' if f.strategy == e.key }}>{{ e.name }}</option>{% endfor %}</select></label>
+  <span class="chip" style="border-style:dashed;color:var(--faint)" title="A new strategy appears here once the admin publishes it and you enable it">+ more strategies · added by admin</span>
+  <label class="chip {{ 'on' if f.status }}">Outcome <select name="status" onchange="this.form.submit()"><option value="">All</option>{% for v, l in [('entered', 'Entered'), ('not_triggered', 'Not triggered'), ('rejected', 'Refused by risk gate'), ('frozen', 'Frozen by drawdown stop')] %}<option value="{{ v }}" {{ 'selected' if f.status == v }}>{{ l }}</option>{% endfor %}</select></label>
+  <input class="srch" name="q" value="{{ f.q }}" placeholder="⌕ Search symbol…">
+  <span class="meta" style="margin-left:auto">{% for k, v in pick_counts.items() %}{{ v | num(0) }} {{ k | replace('_', ' ') }}{{ ' · ' if not loop.last }}{% endfor %}</span></form>
+ <div class="tw"><table><thead><tr><th>Planned for</th><th style="text-align:right">Rank</th><th>Symbol</th><th>Strategy</th><th>Horizon</th><th>Side</th><th style="text-align:right">Entry</th><th style="text-align:right">Stop</th><th style="text-align:right">Target</th><th style="text-align:right">R : R</th><th style="text-align:right">Qty</th><th style="text-align:right">Score</th><th>Outcome</th><th>Entered</th><th>Exited</th><th style="text-align:right">Result</th></tr></thead><tbody>
+ {% for r in picks %}<tr onclick="location='/portfolio/trade?plan={{ r.plan_id }}&back={{ ('/planners' ~ plink()) | urlencode }}'" style="cursor:pointer">
+  <td class="m">{{ r.session.strftime('%d %b') }}</td><td class="n">{{ r.rank if r.rank is not none else '—' }}</td><td><b>{{ r.symbol }}</b></td><td class="m">{{ r.strategy_key }}</td>
+  <td><span class="hzt {{ 'sw2' if r.horizon == 'swing' else 'in2' }}">{{ r.horizon | capitalize }}</span></td><td><span class="side-b {{ 'buy' if r.direction == 'long' else 'sel' }}">{{ r.direction | upper }}</span></td>
+  <td class="n">{{ r.entry | num }}</td><td class="n">{{ r.stop | num }}</td><td class="n">{{ r.target | num }}</td><td class="n">{{ '1 : %.1f' | format(r.rr) if r.rr else '—' }}</td><td class="n">{{ r.qty }}</td><td class="n">{{ '%g' | format(r.score) if r.score is not none else '—' }}</td>
+  <td><span class="st {{ {'entered': 'f', 'rejected': 'r', 'frozen': 'r'}.get(r.status, 'c') }}" title="{{ r.reason or '' }}">{{ r.status | replace('_', ' ') }}</span></td>
+  <td class="m">{{ r.entry_ts | ist('%d %b %H:%M') if r.entry_ts else '—' }}</td><td class="m">{{ r.exit_ts | ist('%d %b %H:%M') if r.exit_ts else ('open' if r.position_id else '—') }}</td>
+  <td class="n {{ 'pos' if r.pnl_r is not none and r.pnl_r >= 0 else 'neg' if r.pnl_r is not none }}">{{ '%+.2fR' | format(r.pnl_r) if r.pnl_r is not none else '—' }}</td></tr>
+ {% else %}<tr><td colspan="16" style="color:var(--muted)">No pick matches.</td></tr>{% endfor %}</tbody></table></div>
+ {% set marks = False %}{% include "_legend.html" %}
+ <div class="foot">Showing <b style="color:var(--text)">{{ offset + 1 if picks else 0 }}–{{ offset + (picks | length) }}</b> of {{ pick_total | num(0) }} · entered first, then by rank · select a row for its life cycle
+  {% if offset + page_size < pick_total %}<a class="btn" href="{{ plink('&offset=' ~ (offset + page_size)) }}">Load next {{ [page_size, pick_total - offset - page_size] | min }} ↓</a>{% endif %}
+  {% if offset > 0 %}<a class="btn" style="margin-left:8px" href="{{ plink('&offset=' ~ ([0, offset - page_size] | max)) }}">↑ Previous</a>{% endif %}</div>
+</div>{% endif %}
+
+{% elif tab != 'strategies' %}
 <div class="hstrip"><h2>{{ h.horizon | capitalize }} planner</h2>
  <span class="st c" title="Plans are built when a run is started; there is no scheduled planning job">○ Auto-plan off</span>
  <span class="pk">{% if h.version.no %}v{{ h.version.no }} · saved {{ h.version.at | ist('%d %b %H:%M') }} · {{ h.version.author }}{% else %}system defaults · nothing saved yet{% endif %}</span>
