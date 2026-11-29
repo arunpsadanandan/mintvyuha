@@ -119,14 +119,14 @@ class StandIn:
 
     # one answer per agent ------------------------------------------------------------------------------------
     def _argus(self, prompt, messages) -> dict:
-        return {"summary": self.s.get("regime_note", "Scripted note: the regime label above was decided by the coded rules."),
+        return {"summary": self.s.get("regime_note", "Scenario note: the regime label above was decided by the coded rules."),
                 "watch_for": []}
 
     def _clio(self, prompt, messages) -> dict:
         trades = re.search(r"SLICE TRADES \(\d+\): (\[.*\])", messages[1]["content"], re.DOTALL)
         ids = [t["position_id"] for t in json.loads(trades.group(1))][:8] if trades else []
         f = self.s["finding"]
-        return {"thought": f.get("thought", "Scripted: conclude from the slice as given."), "action": None,
+        return {"thought": f.get("thought", "Scenario: conclude from the slice as given."), "action": None,
                 "finding": {"pattern": f["pattern"], "summary": f["summary"], "evidence": f.get("evidence", []), "trade_ids": ids}}
 
     def _records(self, prompt: str, variable_id: str | None = None) -> list[str]:
@@ -168,19 +168,19 @@ class StandIn:
             hold = self.s["scores"]["hold"]
             if o["option"] != "HOLD" and self.fault == "low_score":
                 scores.append({"option": o["option"], "evidence_support": 0.3, "regime_fit": 0.3, "contradiction": 0.6, "risk": 0.6,
-                               "note": "Scripted fault: weak evidence, high risk."})
+                               "note": "Scenario fault: weak evidence, high risk."})
                 continue
             if o["option"] != "HOLD" and self.fault == "thin_margin":      # a little better than Hold on every part
                 scores.append({"option": o["option"], "evidence_support": min(1, hold["evidence_support"] + 0.05),
                                "regime_fit": min(1, hold["regime_fit"] + 0.05), "contradiction": hold["contradiction"],
-                               "risk": hold["risk"], "note": "Scripted fault: barely better than Hold."})
+                               "risk": hold["risk"], "note": "Scenario fault: barely better than Hold."})
                 continue
             revised = (self.s.get("revision") or {}).get("change") or {}
             wanted = (self.s["scores"]["hold"] if o["option"] == "HOLD" else
                       self.s["revision"]["scores"] if revised and (o.get("variable_id"), o.get("new_value")) ==
                       (revised["variable_id"], revised["new_value"]) else
                       self.s["scores"]["change"] if o.get("variable_id") == self.s["change"]["variable_id"] else
-                      {"evidence_support": 0.2, "regime_fit": 0.3, "contradiction": 0.6, "risk": 0.5, "note": "not the scripted change"})
+                      {"evidence_support": 0.2, "regime_fit": 0.3, "contradiction": 0.6, "risk": 0.5, "note": "not the scenario's change"})
             scores.append({"option": o["option"], **wanted})
         return {"scores": scores}
 

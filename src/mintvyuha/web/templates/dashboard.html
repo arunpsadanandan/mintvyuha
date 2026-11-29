@@ -37,9 +37,9 @@
   <div class="card"><div class="ch"><h3>Data completion</h3><span class="meta">% of expected bars · {{ heat.days | length }} sessions to {{ heat.until }}{{ ' · end of the run shown' if run }} · <span class="amb">■</span> &lt; 98% &nbsp;<span class="down">■</span> &lt; 95%</span></div>
    {% if heat.days %}<div id="hm" style="height:226px"></div>{% else %}<div class="cb" style="color:var(--muted)">No market data is loaded.</div>{% endif %}</div>
   <div class="card"><div class="ch"><h3>Live market data · provider health</h3><span class="meta">composite of lag, tick rate, reconnects</span></div>
-   <div class="gph">{% for slot in ('Primary', 'Backup 1', 'Backup 2') %}<div class="gp"><div id="gp{{ loop.index }}" style="height:112px"></div><b>{{ slot }}</b><span>not connected · placeholder</span></div>{% endfor %}</div>
-   <div class="gates" style="border-top:0;padding-top:0">Replay mode: the pages show a stored run, so a live feed is not in use. No live data provider is connected in this build; market data was loaded from files.</div>
-   <div class="prio">Priority <span class="tag">no live provider</span>{% if user.role == 'admin' %}<span style="margin-left:auto;opacity:.5" class="btn" title="Needs at least two live providers">⇅ Rebalance</span>{% endif %}</div></div>
+   <div class="gph">{% for slot in ('Primary', 'Backup 1', 'Backup 2') %}<div class="gp"><div id="gp{{ loop.index }}" style="height:112px"></div><b>{{ slot }}</b><span>connects in the live-trading phase</span></div>{% endfor %}</div>
+   <div class="gates" style="border-top:0;padding-top:0">Replay mode: the pages show a stored run. Market data is loaded from files; live providers connect here in the live-trading phase.</div>
+   <div class="prio">Priority <span class="tag">replay mode</span>{% if user.role == 'admin' %}<span style="margin-left:auto;opacity:.5" class="btn" title="Needs at least two live providers">⇅ Rebalance</span>{% endif %}</div></div>
  </div>
  <div class="g2" style="margin-bottom:0;grid-template-columns:1.45fr 1fr">
   <div class="card"><div class="ch"><h3>Job batch pipeline</h3>
@@ -47,7 +47,7 @@
     <span class="meta"><span class="up">✓</span> done &nbsp;<span class="acc">●</span> running &nbsp;<span class="amb">!</span> warning &nbsp;○ no record</span></div>
    <div class="pipe">
     <div class="col"><h4>Daily · pre-open</h4>
-     {% for name in ('Calendar', 'Token', 'Quota', 'Live monitor') %}<div class="job wait" title="This job is not scheduled in this build">{{ name }}</div>{% endfor %}</div>
+     {% for name in ('Calendar', 'Token', 'Quota', 'Live monitor') %}<div class="job wait" title="Scheduled in the live-trading phase">{{ name }}</div>{% endfor %}</div>
     <div class="col"><h4>EOD · intraday &amp; swing</h4>
      <div class="lane">
       {% for j in jobs.data %}<div class="job {{ '' if j.state == 'done' else j.state }}" title="{{ j.note }}">{{ j.label }}{% if j.at %}<span class="t">{{ j.at | ist('%H:%M') }}</span>{% endif %}</div>{% endfor %}
@@ -56,9 +56,9 @@
       <div class="arrow" style="grid-column:1/-1">↓</div>
       <div class="job {{ '' if jobs.agents.state == 'done' else jobs.agents.state }}" style="grid-column:1/-1" title="{{ jobs.agents.note }}">{{ jobs.agents.label }}{% if jobs.agents.at %}<span class="t">{{ jobs.agents.at | ist('%H:%M') }}</span>{% endif %}</div></div></div>
     <div class="col"><h4>Housekeeping</h4>
-     {% for name in ('DB backup', 'Compress', 'Retention', 'Archive', 'Re-index') %}<div class="job wait" title="This job is not scheduled in this build">{{ name }}</div>{% endfor %}</div>
+     {% for name in ('DB backup', 'Compress', 'Retention', 'Archive', 'Re-index') %}<div class="job wait" title="Scheduled in the live-trading phase">{{ name }}</div>{% endfor %}</div>
    </div>
-   <div class="gates">Shown from stored records of {{ job_day.strftime('%d %b %Y') }}: data loads, runs and agent reviews. Pre-open and housekeeping jobs are not scheduled in this build.</div></div>
+   <div class="gates">Shown from stored records of {{ job_day.strftime('%d %b %Y') }}: data loads, runs and agent reviews. Pre-open and housekeeping jobs are scheduled in the live-trading phase.</div></div>
   <div class="card"><div class="ch"><h3>Linked accounts · balance &amp; quota</h3><span class="meta">₹ lakh · paper mirrors of linked accounts</span></div>
    {% if accounts %}<div id="qb" style="height:262px"></div>{% else %}<div class="cb" style="color:var(--muted)">No account is linked yet.</div>{% endif %}</div>
  </div>
@@ -75,7 +75,7 @@ const E=id=>{const e=document.getElementById(id);return e?echarts.init(e,null,{r
  series:[{type:'line',data:d,symbol:'none',smooth:true,lineStyle:{color:c,width:1.6},areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:c+'44'},{offset:1,color:c+'00'}])}}]})});
 if(D.win!==null&&E('wr'))E('wr').setOption({animation:false,series:[{type:'gauge',startAngle:210,endAngle:-30,radius:'98%',center:['50%','58%'],min:0,max:100,
  progress:{show:true,width:8,itemStyle:{color:UP}},axisLine:{lineStyle:{width:8,color:[[1,'#1f2630']]}},pointer:{show:false},axisTick:{show:false},splitLine:{show:false},axisLabel:{show:false},detail:{show:false},data:[{value:D.win}]}]});
-// provider health: empty placeholder dials until a live provider is connected
+// provider health: empty dials until a live provider is connected
 ['gp1','gp2','gp3'].forEach(id=>{const ch=E(id);if(ch)ch.setOption({animation:false,series:[{type:'gauge',startAngle:210,endAngle:-30,radius:'92%',center:['50%','60%'],min:0,max:100,
  axisLine:{lineStyle:{width:9,color:[[1,'#1f2630']]}},pointer:{show:false},axisTick:{show:false},splitLine:{show:false},axisLabel:{show:false},
  detail:{formatter:'—',color:'#5c6773',fontSize:20,fontFamily:'JetBrains Mono, DejaVu Sans Mono',offsetCenter:[0,'8%']},data:[{value:0}]}]})});

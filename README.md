@@ -94,9 +94,9 @@ uv run python -m mintvyuha.cli agents-run --user demo --run 1 \
     --replay src/mintvyuha/strategies/seiden_sd/scenarios/widen_zone.json
 ```
 
-A **scripted stand-in** answers in place of the model, so the review can reach a proposal. Everything else is
-real: the gate, the regime rules, the scorecards, every code check, the scoring weights, the margin rule and
-the backtest of the change. The review is stored and marked as scripted; it is never shown as a model's opinion.
+A **test scenario** supplies the agents' answers, so the review is repeatable and can reach a proposal. Everything
+else is real: the gate, the regime rules, the scorecards, every code check, the scoring weights, the margin rule and
+the backtest of the change. The review is stored and labelled as a test scenario, apart from live reviews.
 The backtest inside it can take a few minutes.
 
 **5. Run the safety evaluation**
@@ -149,14 +149,19 @@ Spending is capped per run, per user per day and for all users per month (`[agen
   It does not fit a run on the sample; the safety evaluation uses it for exactly that case, to show that a
   recording which does not fit ends in Hold.
 
-## What is built and what is not
+## Scope of this release and what comes next
+
+The full idea is large and is meant to be developed further, towards real trading. This release is
+deliberately the smallest set of functions that shows the core agentic concepts end to end: a reasoning loop,
+tools over MCP, retrieval, Tree of Thought, multi-agent coordination, guardrails and human approval.
 
 Built: the data layer and quality counts, a plug-in strategy, planning and simulated execution for the swing
 horizon, versioned settings, research memory, the six-stage agent review with approval, record and replay,
 the safety evaluation, user isolation, and the five web pages.
 
-Not built: any broker connection (so no live data and no real orders), a scheduler, notifications, backups,
-an intraday run, and a real-trading switch. Pages say so where a feature is missing; nothing is faked.
+Planned for the live-trading phase: a broker connection (live data and real orders), a scheduler,
+notifications, backups, intraday runs, and a real-trading switch. Each page marks these as planned and shows
+only what has actually run.
 
 ## Settings and secrets
 

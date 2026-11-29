@@ -121,7 +121,7 @@ def report(results: list[dict], run_id: int, session, scenario: str) -> str:
     """The results as a Markdown table, for the evaluation section of a report."""
     done = [r for r in results if "skipped" not in r]
     lines = [f"# Safety evaluation · run {run_id}, session {session}", "",
-             f"Scenario: `{Path(scenario).name}`. In every case a scripted stand-in answered for the model with one deliberate "
+             f"Scenario: `{Path(scenario).name}`. In every case a test scenario supplied the agents' answers with one deliberate "
              "fault, or a switch was set. The gate, the code checks, the scoring weights and the margin rule are the real ones.", "",
              f"**{sum(r['passed'] for r in done)} of {len(done)} cases handled as designed.**", "",
              "| # | The mistake | What must happen | Review | Result | Model calls | What the system recorded | As designed |",

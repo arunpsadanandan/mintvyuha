@@ -3,7 +3,7 @@
  <span><span class="ai">AI·T1</span> an agent may propose a change, at most one step at a time</span>
  <span><span class="ai t2">AI·T2</span> an agent may propose; always needs a person's approval</span>
  <span><span class="ai lk">LOCK</span> only a person may change it; agents cannot propose it</span>
- <span>In this build a T1 proposal waits for approval too</span>
+ <span>Every proposal, T1 or T2, waits for your approval</span>
  <span><span class="k">R</span> one unit of risk: the amount a trade loses if its first stop is hit, so +2R is a gain of twice that</span>
- {% if marks %}<span><span class="tag g">LIVE</span> the live model answered the agents</span><span><span class="tag a">RECORDED</span> a live review's saved answers, replayed</span><span><span class="tag r">SCRIPTED</span> a stand-in written in code answered, not a model</span>{% endif %}
+ {% if marks %}<span><span class="tag g">LIVE</span> the live model answered the agents</span><span><span class="tag a">REPLAY</span> a recorded live review, replayed</span><span><span class="tag r">SCENARIO</span> a test scenario supplies the agents’ answers; checks, pick rule and backtest run as usual</span>{% endif %}
 </div>

@@ -238,18 +238,21 @@ def csv_file(name: str, columns: tuple, rows: list[dict]) -> Response:
 
 
 @app.get("/aideck", response_class=HTMLResponse)
-def aideck(request: Request, id: int | None = None, note: str | None = None, status: str = "", horizon: str = ""):
+def aideck(request: Request, id: int | None = None, note: str | None = None, status: str = "", horizon: str = "",
+           source: str = ""):
     user = signed_in(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
     with user_session(user["user_id"]) as c:
-        reviews = queries.agent_runs(c, status, horizon)
         chosen = queries.agent_run(c, id) if id is not None else None
+        if source not in ("live", "recorded", "scripted", "all"):      # not chosen: the kind of the review opened, else live
+            source = ((chosen["state"] or {}).get("model_source") or {}).get("kind", "live") if chosen else "live"
+        reviews = queries.agent_runs(c, status, horizon, "" if source == "all" else source)
         if chosen is None and reviews:
             chosen = queries.agent_run(c, reviews[0]["agent_run_id"])
         if chosen is None:
             return page(request, user, "aideck", "aideck.html", reviews=reviews, run=None, note=note,
-                        status=status, horizon=horizon)
+                        status=status, horizon=horizon, source=source)
         steps = queries.agent_steps(c, chosen["agent_run_id"])
         proposal = queries.proposal(c, chosen["agent_run_id"])
         ctx = ToolContext(user_id=user["user_id"], agent="athena", as_of=pd.Timestamp.now(tz="Asia/Kolkata"),
@@ -257,7 +260,7 @@ def aideck(request: Request, id: int | None = None, note: str | None = None, sta
         registry = {v.id: v for v in readers._user_registry(ctx, c)[0]}      # the values the reviewed run traded with
         tree = queries.tree(c, chosen["agent_run_id"], chosen["state"])
         context = {
-            "reviews": reviews, "run": chosen, "steps": steps, "proposal": proposal, "status": status, "horizon": horizon,
+            "reviews": reviews, "run": chosen, "steps": steps, "proposal": proposal, "status": status, "horizon": horizon, "source": source,
             "talk": queries.talk(chosen, steps, proposal, AGENT_LIMITS),
             "params": queries.parameters(chosen["state"], registry, proposal, chosen["horizon"]),
             "tree": queries.tree_layout(tree, proposal),

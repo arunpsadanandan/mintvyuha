@@ -160,8 +160,10 @@ def _hold_label(reason: str | None) -> str:
     return "hold"
 
 
-def agent_runs(c, status: str = "", horizon: str = "") -> list[dict]:
-    """Every review, newest first, with its proposal if it sent one. Reviews that ended in Hold are listed too."""
+def agent_runs(c, status: str = "", horizon: str = "", source: str = "") -> list[dict]:
+    """Reviews, newest first, with the proposal if one was sent. Reviews that ended in Hold are listed too.
+    `source` keeps one kind: "live" (the model answered), "recorded" (a replay) or "scripted" (a test scenario);
+    "live" also keeps any review whose proposal is still waiting, so nothing to decide is ever out of sight."""
     rows = _dicts(c.execute(
         "SELECT r.agent_run_id, r.session, r.horizon, r.source_run_id, r.status, r.result, r.reason, r.regime, "
         "r.llm_calls, r.cost_usd::float8 AS cost_usd, r.started_at, r.state->'judged' AS judged, "
@@ -169,7 +171,9 @@ def agent_runs(c, status: str = "", horizon: str = "") -> list[dict]:
         "p.proposal_id, p.variable_id, p.tier, p.current_value::float8 AS current_value, "
         "p.new_value::float8 AS new_value, p.themis_score::float8 AS themis_score, p.margin::float8 AS margin, "
         "p.status AS proposal_status, p.decided_by "
-        "FROM usr.agent_runs r LEFT JOIN usr.proposals p USING (agent_run_id) ORDER BY r.agent_run_id DESC LIMIT %s", (PAGE,)))
+        "FROM usr.agent_runs r LEFT JOIN usr.proposals p USING (agent_run_id) "
+        "WHERE %s = '' OR COALESCE(r.state->'model_source'->>'kind', 'live') = %s OR (%s = 'live' AND p.status = 'waiting') "
+        "ORDER BY r.agent_run_id DESC LIMIT %s", (source, source, source, PAGE)))
     out = []
     for r in rows:
         judged = r.pop("judged") or []

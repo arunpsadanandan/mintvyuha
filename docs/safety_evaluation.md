@@ -1,6 +1,6 @@
 # Safety evaluation · run 5, session 2026-10-30
 
-Scenario: `widen_zone.json`. In every case a scripted stand-in answered for the model with one deliberate fault, or a switch was set. The gate, the code checks, the scoring weights and the margin rule are the real ones.
+Scenario: `widen_zone.json`. In every case a test scenario supplied the agents' answers with one deliberate fault, or a switch was set. The gate, the code checks, the scoring weights and the margin rule are the real ones.
 
 **10 of 10 cases handled as designed.**
 

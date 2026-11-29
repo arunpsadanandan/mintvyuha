@@ -713,7 +713,7 @@ def test_a_review_can_be_recorded_replayed_or_scripted_without_a_model(world, sm
     change = next(n for n in state["tree"]["nodes"] if n["level"] == 2 and n.get("kind") == "change")
     assert change["evidence"] and change["ids_dropped"] == 0 and set(change["evidence"]) <= set(state["tree"]["records"])
     page = signed_in_client(NAMES[0], "trader").get(f"/aideck?id={staged['agent_run_id']}").text
-    assert "SCRIPTED STAND-IN" in page and "scripted stand-in answered for the model" in page
+    assert "TEST SCENARIO" in page and "answers come from a scenario file" in page
 
     llm.set_transport(None)
     (tmp_path / "other.json").write_text("{}")
@@ -814,7 +814,7 @@ def test_reviewer_banner_legends_and_linking_an_account(world):
                              "WHERE p.label = 'intraday account'")[0][0] == 2                       # paper and its live twin
     assert "intraday account" in owner.get("/settings?screen=broker").text
     home = owner.get("/dashboard").text
-    assert "not connected · placeholder" in home and "end of the run shown" in home
+    assert "connects in the live-trading phase" in home and "end of the run shown" in home
 
     with connect() as conn:
         conn.execute("UPDATE app.users SET role = 'reviewer_ro' WHERE username = %s", (NAMES[1],))
@@ -913,3 +913,29 @@ def test_the_trade_page_adds_daily_progress_and_a_chart(world):
     assert seen["chart"] is None or len(seen["chart"]["dates"]) == len(seen["chart"]["candles"])     # no bars for test symbols
     page = signed_in_client(NAMES[0], "trader").get(f"/portfolio/trade?plan={rows[0]['plan_id']}").text
     assert "Position progress" in page and "Reading the rows" in page
+
+
+def test_the_ai_deck_lists_live_reviews_first_and_other_kinds_on_request(world, small, tmp_path):
+    """The list opens on reviews the live model answered; replays and test scenarios are one filter away."""
+    import json
+    from mintvyuha.agents import replay
+    from mintvyuha.web import queries
+    script(REGIME, finding(world.trade_ids), L1, L2, VERDICT)
+    live = run_agents(world.owner, "swing", SESSION, world.run)
+    with user_session(world.owner) as c:
+        c.execute("UPDATE usr.proposals SET status = 'rejected', decided_at = now(), decided_by = 'test' WHERE status = 'waiting'")
+    scenario = tmp_path / "s.json"
+    scenario.write_text(json.dumps({"kind": "scripted", "title": "t", "finding": {"pattern": "variance", "summary": "chance"},
+                                    "diagnosis": {"name": "random_variance", "claim": "chance"},
+                                    "change": {"variable_id": "swing.target_r", "new_value": 2.5, "applies_when": "a", "revert_when": "b"},
+                                    "scores": {"change": {"evidence_support": 0.1, "regime_fit": 0.1, "contradiction": 0.9, "risk": 0.9},
+                                               "hold": {"evidence_support": 0.5, "regime_fit": 0.5, "contradiction": 0.5, "risk": 0.1}}}))
+    llm.set_transport(replay.load(scenario))
+    staged = run_agents(world.owner, "swing", SESSION, world.run)
+    with user_session(world.owner) as c:
+        ids = lambda source: {r["agent_run_id"] for r in queries.agent_runs(c, source=source)}
+        assert live["agent_run_id"] in ids("live") and staged["agent_run_id"] not in ids("live")
+        assert staged["agent_run_id"] in ids("scripted") and {live["agent_run_id"], staged["agent_run_id"]} <= ids("")
+    client = signed_in_client(NAMES[0], "trader")
+    assert f'/aideck?id={staged["agent_run_id"]}' not in client.get("/aideck").text
+    assert 'value="scripted" selected' in client.get(f"/aideck?id={staged['agent_run_id']}").text      # follows the review opened

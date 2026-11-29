@@ -24,8 +24,8 @@
   {% call sec('Profile', 'shown in the top bar and audit entries') %}
    <form method="post" action="/settings/do"><input type="hidden" name="screen" value="profile"><div class="fg">
     <div class="f"><div class="lb">Display name</div><div class="in"><input name="display_name" value="{{ d.display_name }}" maxlength="60"></div></div>
-    <div class="f"><div class="lb">Email</div><div class="in"><input name="email" value="{{ d.email }}" maxlength="120" placeholder="not set"></div><div class="hp">Kept for email alerts; none are sent in this build</div></div>
-    {{ ro('Username', user.username, '', 'Set by admin') }}{{ ro('Theme', 'Dark', '', 'A light theme is not built yet') }}{{ ro('Landing page', 'Dashboard') }}{{ ro('Number format', 'Indian · 1,00,000') }}
+    <div class="f"><div class="lb">Email</div><div class="in"><input name="email" value="{{ d.email }}" maxlength="120" placeholder="not set"></div><div class="hp">Kept for email alerts, which arrive with notifications</div></div>
+    {{ ro('Username', user.username, '', 'Set by admin') }}{{ ro('Theme', 'Dark', '', 'A light theme is planned') }}{{ ro('Landing page', 'Dashboard') }}{{ ro('Number format', 'Indian · 1,00,000') }}
    </div><div style="padding:0 16px 14px"><button class="btn sm prim" name="action" value="profile_save" type="submit">Save profile</button></div></form>
   {% endcall %}
   {% call sec('Password', 'last changed ' ~ (d.password_changed | ist('%d %b') if d.password_changed else 'not recorded')) %}
@@ -36,7 +36,7 @@
    </div><div style="padding:0 16px 14px"><button class="btn sm" name="action" value="password_change" type="submit">Change password</button></div></form>
   {% endcall %}
   {% call sec('Two-factor login', 'authenticator app code at every sign-in') %}
-   <div class="conn ph2"><div class="lg">2FA</div><div><div class="nm">Authenticator app <span class="tok w">not built</span></div><div class="mt"><span>Sign-in uses a password only, with a lock after {{ d.session_hours and 5 }} wrong attempts</span></div></div><div class="ac"></div></div>
+   <div class="conn ph2"><div class="lg">2FA</div><div><div class="nm">Authenticator app <span class="tok w">planned</span></div><div class="mt"><span>Sign-in uses a password only, with a lock after {{ d.session_hours and 5 }} wrong attempts</span></div></div><div class="ac"></div></div>
   {% endcall %}
   {% call sec('Active sessions', 'a session ends ' ~ d.session_hours ~ ' hours after sign-in', act('sessions_others', 'Sign out all others')) %}
    <table><thead><tr><th>Session</th><th>Signed in</th><th>Last active</th><th>Ends</th></tr></thead><tbody>
@@ -48,9 +48,9 @@
   {{ head('Your trading connections and accounts. Orders go only to accounts listed here.') }}
   {% call sec('Broker connections', 'one login per broker client · keys are held on the server') %}
    <div class="conn"><div class="lg" style="background:#2f7a52">P</div><div><div class="nm">Paper broker · built in <span class="tok">always on</span></div><div class="mt"><span>Fills are simulated against stored prices</span><span>Used by <b>{{ d.accounts | length }} account{{ 's' if d.accounts | length != 1 }}</b></span></div></div><div class="ac"></div></div>
-   <div class="conn ph2"><div class="lg">+</div><div><div class="nm">Real broker · not connected <span class="shr">not part of this build</span></div><div class="mt"><span>No broker login, token or order route exists; nothing can reach a real account</span></div></div><div class="ac"><span class="btn sm dis">Connect</span></div></div>
+   <div class="conn ph2"><div class="lg">+</div><div><div class="nm">Real broker <span class="shr">live-trading phase</span></div><div class="mt"><span>Paper trading only: no order can reach a real account. A broker connects here in the live-trading phase</span></div></div><div class="ac"><span class="btn sm dis">Connect</span></div></div>
   {% endcall %}
-  {% call sec('Linked accounts', 'which account funds which horizon · one paper account per horizon in this build') %}
+  {% call sec('Linked accounts', 'which account funds which horizon · one paper account per horizon') %}
    <table><thead><tr><th>Account</th><th>Broker</th><th>Horizon</th><th style="text-align:right">Allocated</th><th style="text-align:right">Used</th><th>Mode</th><th>Status</th></tr></thead><tbody>
    {% for a in d.accounts %}<tr><td><b>{{ a.label }}</b></td><td>{{ a.broker }}</td><td><span class="hzt {{ 'sw2' if a.horizon == 'swing' else 'in2' }}">{{ a.horizon | capitalize }}</span></td><td class="n">{{ a.allocated | inr }}</td><td class="n">{{ a.used | inr }}</td><td class="m">{{ a.mode }}</td><td><span class="st {{ 'f' if a.active else 'c' }}">{{ 'in the run shown' if a.active else 'idle' }}</span></td></tr>
    {% else %}<tr><td colspan="7" style="color:var(--muted)">No account yet. One is created, on paper, with the first run of a horizon.</td></tr>{% endfor %}</tbody></table>
@@ -67,9 +67,9 @@
  {% elif screen == 'notify' %}
   {{ head('What you hear about, and where. Only events from your own space plus shared system events.') }}
   {% call sec('Channels') %}
-   <div class="conn ph2"><div class="lg">◉</div><div><div class="nm">In-app <span class="tok w">not built</span></div><div class="mt"><span>The badge beside AI Deck counts proposals waiting for you; there is no bell list yet</span></div></div><div class="ac"></div></div>
-   <div class="conn ph2"><div class="lg">TG</div><div><div class="nm">Telegram <span class="tok w">not connected</span></div><div class="mt"><span>No bot is set up in this build</span></div></div><div class="ac"><span class="btn sm dis">Connect</span></div></div>
-   <div class="conn ph2"><div class="lg">@</div><div><div class="nm">Email <span class="tok w">not connected</span></div><div class="mt"><span>No mail server is set up in this build</span></div></div><div class="ac"><span class="btn sm dis">Verify</span></div></div>
+   <div class="conn ph2"><div class="lg">◉</div><div><div class="nm">In-app <span class="tok w">planned</span></div><div class="mt"><span>The badge beside AI Deck counts proposals waiting for you; a notification list is planned</span></div></div><div class="ac"></div></div>
+   <div class="conn ph2"><div class="lg">TG</div><div><div class="nm">Telegram <span class="tok w">planned</span></div><div class="mt"><span>Connects with notifications in the live-trading phase</span></div></div><div class="ac"><span class="btn sm dis">Connect</span></div></div>
+   <div class="conn ph2"><div class="lg">@</div><div><div class="nm">Email <span class="tok w">planned</span></div><div class="mt"><span>Connects with notifications in the live-trading phase</span></div></div><div class="ac"><span class="btn sm dis">Verify</span></div></div>
   {% endcall %}
   {% call sec('Event matrix', 'the events of the design; none is sent until a channel is connected') %}
    <div class="cb" style="opacity:.6"><table><thead><tr><th>Group</th><th>Event</th><th>Severity</th><th class="c">In-app</th><th class="c">Telegram</th><th class="c">Email</th></tr></thead><tbody>
@@ -102,18 +102,18 @@
   {% endcall %}
   </form>
   {% call sec('Approvals', 'what needs your yes') %}
-   <div class="fg">{{ ro('Auto-apply T1 changes', 'Off · every change waits for you', '', 'Auto-apply is not built; approval is on the AI Deck') }}{{ ro('Reminder', 'Badge beside AI Deck') }}{{ ro('Unanswered proposals', 'Stay waiting', '', 'They do not expire in this build') }}</div>
+   <div class="fg">{{ ro('Auto-apply T1 changes', 'Off · every change waits for you', '', 'Every change is approved on the AI Deck') }}{{ ro('Reminder', 'Badge beside AI Deck') }}{{ ro('Unanswered proposals', 'Stay waiting', '', 'They wait until you decide') }}</div>
   {% endcall %}
   {% call sec('What agents may change', 'from the variable registry · tier is set by the declaration of each value') %}
    <div class="kv" style="grid-template-columns:repeat(3,1fr)"><div><span class="ai">AI·T1</span> agent may propose within the step<b>{{ d.tiers.T1 }} values</b></div><div><span class="ai t2">AI·T2</span> needs approval<b>{{ d.tiers.T2 }} values</b></div><div><span class="ai lk">LOCK</span> human only<b>{{ d.tiers.LOCK }} values</b></div></div>
    {% set marks = False %}{% include "_legend.html" %}
-   <div class="locknote">Agents never place, cancel or size orders. Every agent change, T1 or T2, waits for your decision in this build. <a class="lnk" href="/planners">Open Planners →</a></div>
+   <div class="locknote">Agents never place, cancel or size orders. Every agent change, T1 or T2, waits for your decision. <a class="lnk" href="/planners">Open Planners →</a></div>
   {% endcall %}
 
  {% elif screen == 'guardrails' %}
   {{ head('Limits across both horizons. They sit above the Intraday and Swing settings and win if they conflict.') }}
   {% call sec('Kill switch', 'stops all new entries in your space at once') %}
-   <div class="kill"><div><div class="s">No live session <span class="tok w">nothing to pause</span></div><p>Pausing cancels unfilled entry orders and blocks new ones; open positions keep their stop-loss and target. Trading here happens only inside stored runs, so there is no live entry to stop. The agents have their own switch under AI agents.</p></div><span class="bigred" style="opacity:.4;cursor:not-allowed">⏸ Pause all new entries</span></div>
+   <div class="kill"><div><div class="s">No live session <span class="tok w">nothing to pause</span></div><p>Pausing cancels unfilled entry orders and blocks new ones; open positions keep their stop-loss and target. Trading here runs inside stored runs; this switch takes effect with live sessions. The agents have their own switch under AI agents.</p></div><span class="bigred" style="opacity:.4;cursor:not-allowed">⏸ Pause all new entries</span></div>
   {% endcall %}
   {% call sec('Limits', 'checked by the risk and quota gate before every order · edited in Planners → Capital & risk') %}
    <table><thead><tr><th>Limit</th><th>Value</th><th>Detail</th><th style="text-align:right">In the run shown</th></tr></thead><tbody>
@@ -164,7 +164,7 @@
   {% endcall %}
   <div class="two">
   {% call sec('Roles', 'fixed') %}<table><thead><tr><th>Role</th><th>Can do</th></tr></thead><tbody>{% for r, what in d.roles %}<tr><td class="m">{{ r }}</td><td style="white-space:normal">{{ what }}</td></tr>{% endfor %}</tbody></table>{% endcall %}
-  {% call sec('Security policy', 'fixed in code') %}<div class="fg" style="grid-template-columns:1fr 1fr">{{ ro('Lock after', d.policy.lock_after, 'failed sign-ins') }}{{ ro('Password min length', d.policy.min_length, 'characters') }}{{ ro('Two-factor login', 'not built') }}</div>{% endcall %}
+  {% call sec('Security policy', 'fixed in code') %}<div class="fg" style="grid-template-columns:1fr 1fr">{{ ro('Lock after', d.policy.lock_after, 'failed sign-ins') }}{{ ro('Password min length', d.policy.min_length, 'characters') }}{{ ro('Two-factor login', 'planned') }}</div>{% endcall %}
   </div>
 
  {% elif screen == 'catalog' %}
@@ -174,7 +174,7 @@
     <div class="lf">A strategy is a code package under <span class="m">strategies/</span>. It is published with the <span class="m">catalog-publish</span> command.</div></div>
    <div>{% if d.detail %}
     <div class="dhead"><div class="t1"><h2>{{ d.detail.name }}</h2><span class="st {{ 'f' if d.detail.status == 'published' else 'c' }}">{{ d.detail.status }}</span><span class="vsel">rules {{ d.detail.rule_version }}</span><span class="sp"></span>
-      <span class="btn sm dis" title="Definitions live in the strategy's code">✎ Edit description</span><span class="btn sm dis" title="A new version is a code change">+ New version</span><span class="btn sm dng dis" title="Not built">Retire</span></div>
+      <span class="btn sm dis" title="Definitions live in the strategy's code">✎ Edit description</span><span class="btn sm dis" title="A new version is a code change">+ New version</span><span class="btn sm dng dis" title="Planned">Retire</span></div>
      <div class="meta2"><span>Key <b>{{ d.detail.key }}</b></span><span>Code <b>{{ d.detail.code }}</b></span><span>Horizons <b>{{ d.detail.horizons | map('capitalize') | join(' · ') }}</b></span><span>Exit <b>{{ d.detail.exit_mode }}</b></span><span>Users <b>{{ d.detail.users }}</b></span></div>
      <div class="desc"><div><h4>Idea</h4>{{ d.detail.description.idea }}</div><div><h4>Setup</h4>{{ d.detail.description.setup }}</div><div><h4>Entry &amp; exit</h4>{{ d.detail.description.entry_exit }}</div><div><h4>Avoid</h4>{{ d.detail.description.avoid }}</div></div></div>
     {% call sec('Parameter definitions', 'read from the strategy\'s own declaration · defaults shown swing / intraday') %}
@@ -186,7 +186,7 @@
   </div>
 
  {% elif screen == 'data' %}
-  {{ head('Shared data that every user reads. Loads are started by command; there is no scheduler in this build.') }}
+  {{ head('Shared data that every user reads. Loads are started by command; scheduling arrives with the live-trading phase.') }}
   {% call sec('Recent data loads', 'newest first') %}
    <table><thead><tr><th>Source</th><th>Timeframe</th><th>Started</th><th>Duration</th><th style="text-align:right">Rows read</th><th style="text-align:right">Rows stored</th><th>State</th></tr></thead><tbody>
    {% for l in d.loads %}<tr><td class="m">{{ l.source }}</td><td class="m">{{ l.timeframe or '—' }}</td><td class="m">{{ l.started | ist('%d %b %H:%M') }}</td><td class="m">{{ ((l.finished - l.started).total_seconds() | round | int) ~ ' s' if l.finished else '—' }}</td><td class="n">{{ l.read | num(0) if l.read is not none else '—' }}</td><td class="n">{{ l.loaded | num(0) if l.loaded is not none else '—' }}</td><td><span class="st {{ 'f' if l.status == 'done' else 'p' }}">{{ l.status }}</span></td></tr>{% else %}<tr><td colspan="7" style="color:var(--muted)">No load is recorded.</td></tr>{% endfor %}</tbody></table>
@@ -203,7 +203,7 @@
    <table><thead><tr><th>Timeframe</th><th style="text-align:right">Rows now</th><th>From</th><th>To</th><th style="text-align:right">Size</th></tr></thead><tbody>
    {% for s in d.store %}<tr><td class="m">{{ s.timeframe }}</td><td class="n">{{ s.rows | num(0) }}</td><td class="m">{{ s.first | ist('%d %b %Y') if s.first else '—' }}</td><td class="m">{{ s.last | ist('%d %b %Y') if s.last else '—' }}</td><td class="n">{{ '%.2f GB' | format(s.size / 1073741824) if s.size > 107374182 else '%.0f MB' | format(s.size / 1048576) }}</td></tr>{% endfor %}</tbody></table>
   {% endcall %}
-  {% call sec('Jobs', 'schedule, Run now and Pause') %}{{ notbuilt('No job is scheduled in this build: data loads, backtests and agent reviews are each started by a command. The Dashboard pipeline shows what actually ran on a day.') }}{% endcall %}
+  {% call sec('Jobs', 'schedule, Run now and Pause') %}{{ notbuilt('Data loads, backtests and agent reviews are each started by a command. Scheduling arrives with the live-trading phase. The Dashboard pipeline shows what ran on a day.') }}{% endcall %}
 
  {% elif screen == 'llm' %}
   {{ head('AI provider, model and spending limits for all users.') }}
@@ -229,7 +229,7 @@
   {{ head('Access rules, backups and system health.') }}
   <div class="two">
   {% call sec('Access') %}<div class="fg" style="grid-template-columns:1fr 1fr">{{ ro('Network', 'SSH tunnel only', '', 'The web port listens on 127.0.0.1') }}{{ ro('Session ends after', d.session_hours, 'hours') }}{{ ro('Lock after', d.lock_after, 'failed sign-ins') }}{{ ro('Sessions open now', d.sessions) }}</div>{% endcall %}
-  {% call sec('Backup') %}{{ notbuilt('No backup job exists yet. Until one does, the database lives only on the server.') }}{% endcall %}
+  {% call sec('Backup') %}{{ notbuilt('Scheduled backups are planned. The database is kept on the server.') }}{% endcall %}
   </div>
   {% call sec('About') %}<div class="kv" style="grid-template-columns:repeat(5,1fr)"><div>Commit<b>{{ d.commit }}</b></div><div>PostgreSQL<b>{{ d.postgres }}</b></div><div>TimescaleDB<b>{{ d.timescale or 'not installed' }}</b></div><div>Database size<b>{{ d.db_size }}</b></div><div>Disk used<b>{{ d.disk_pct }} %</b></div></div>{% endcall %}
   {% call sec('System audit log', 'system events only · users\' trading content is never logged here · newest 60') %}
@@ -241,12 +241,12 @@
   <div class="steps">{% for s in d %}<div class="s {{ 'ok' if s.ok else 'cur' if s.ok is sameas false else '' }}"><i>{{ '✓' if s.ok else loop.index }}</i>{{ s.name }}</div>{% endfor %}</div>
   {% call sec('Checklist', (d | selectattr('ok') | list | length) ~ ' of ' ~ (d | length) ~ ' done') %}
    <div class="chk">{% for s in d %}<div><span class="i {{ '' if s.ok else 'p' if s.ok is none else 'r' }}">{{ '✓' if s.ok else '○' if s.ok is none else '!' }}</span><b style="width:130px">{{ s.name }}</b><span style="color:var(--muted)">{{ s.note }}{% if s.extra %} · {{ s.extra }}{% endif %}</span></div>{% endfor %}</div>
-   <div class="locknote">The step-by-step wizard with Back, Skip and Next is not built: the first setup was done from the command line. This page checks the result.</div>
+   <div class="locknote">The first setup is done from the command line; this page checks the result. A step-by-step wizard is planned.</div>
   {% endcall %}
 
  {% elif screen == 'providers' %}
   {{ head('Shared data feed for all users: daily and intraday loads, live price checks.') }}
-  {% call sec('Data feed connection') %}{{ notbuilt('No live market-data provider is connected. Market data is loaded from files by command, so there is no feed login, priority order, failover rule or health threshold to set. This page is marked "could have" in the requirements (SET-024).') }}{% endcall %}
+  {% call sec('Data feed connection') %}{{ notbuilt('Market data is loaded from files by command. Feed login, priority order, failover rule and health thresholds are set here when live providers connect in the live-trading phase.') }}{% endcall %}
 
  {% elif screen == 'alerts' %}
   {{ head('Delivery services for everyone, and alerts that go to admin.') }}
