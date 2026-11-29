@@ -60,10 +60,15 @@ replays and test scenarios. Select a review to see its flow, each agent's steps 
 Tree of Thought, the scores against Hold, the backtest and the decision. **Portfolio** shows the trades of
 the run selected at the top right, and each symbol opens that trade's life cycle.
 
-> **Please note: the code cannot be run end to end from this repository alone.** The PostgreSQL database
-> needs market data (daily and intraday price bars), and no sample data is included here. Without it the
-> backtest, the agent reviews and most pages have nothing to work on. The hosted application is therefore
-> the intended way to review the system; the steps below are for anyone who has a sample folder.
+> **A note on data.** The system works on market data (daily and intraday price bars) held in PostgreSQL.
+> These bars come from an exchange and a broker data feed, whose terms do not allow the data to be
+> republished, and a public repository would be republishing it. For that reason no market data is included
+> here.
+>
+> **Recommended: use the hosted web application.** It runs on the full data set and shows everything the
+> system does, with no setup. The address and a read-only login are in the report. If you would still like
+> to run the code yourself, the steps below show how, and the author is glad to share a sample data folder
+> privately on request.
 
 ## Run it yourself
 
