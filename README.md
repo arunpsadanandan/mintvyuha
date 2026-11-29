@@ -14,7 +14,9 @@ Doing nothing ("Hold") is always an option and is the default whenever anything 
 
 ```
 Gate (code) -> Argus (regime) -> Clio (trade review, ReAct) -> Metis (advisor, Tree of Thought)
-            -> Themis (critic + backtest) -> Athena (rules: margin over Hold) -> your decision
+            -> Themis (critic) -> Athena (rules: margin over Hold) -> backtest (code) -> your decision
+                 ^                    |
+                 +---- one revision round: refused changes go back to Metis with reasons
 ```
 
 | Stage | What it does | Who decides |
@@ -23,8 +25,10 @@ Gate (code) -> Argus (regime) -> Clio (trade review, ReAct) -> Metis (advisor, T
 | Argus | Labels the market regime from an equal-weight index | code labels, model explains |
 | Clio | Finds the weakest slice of trades and investigates it with tools | model, checked by code |
 | Metis | Retrieves research records, builds diagnoses and at most three changes each | model, every change checked by code |
-| Themis | Scores each option against Hold on four parts; backtests the picked change | model scores, code weighs and measures |
+| Themis | Scores each option against Hold on four parts, without seeing Metis's reasoning | model scores, code weighs |
 | Athena | Picks the top change only if it beats Hold by 0.10 | code |
+| Revision | If every change is refused, the reasons go back to Metis once; two rounds at most | code routes, model revises |
+| Backtest | Tests the picked change on held-out trades and per regime | code |
 | Approval | Approve, approve with an edited value, or reject | a person |
 
 ## What is in the repository
@@ -34,27 +38,41 @@ Gate (code) -> Argus (regime) -> Clio (trade review, ReAct) -> Metis (advisor, T
 | `src/mintvyuha/data/` | Database access, bars, versions of settings, research memory (Chroma), the sample loader |
 | `src/mintvyuha/engine/` | Planner, simulator, risk settings, regime rules, backtest comparison |
 | `src/mintvyuha/strategies/` | Plug-in strategies. The framework never names a strategy; a test enforces it |
-| `src/mintvyuha/tools/` | The agents' tools, each limited to the agents allowed to call it; also served over MCP |
+| `src/mintvyuha/tools/` | The agents' tools behind one MCP tool server. In a review each agent calls them as an MCP client and is offered only its role's tools; `mcp-serve` offers the same server to outside MCP clients |
 | `src/mintvyuha/agents/` | Gate, Argus, Clio, Metis, Themis, Athena, approval, record/replay, the safety evaluation |
 | `src/mintvyuha/graph/` | The LangGraph supervisor that runs one review |
-| `src/mintvyuha/web/` | Dashboard, Planners, Portfolio, AI Deck, Settings (FastAPI + Jinja2) |
+| `src/mintvyuha/web/` | Dashboard, Planners, Portfolio (holdings, orders, picks by strategy, one trade's life cycle with a price chart), AI Deck, Settings (FastAPI + Jinja2) |
 | `db/` | The database schema, one SQL file per step |
 | `data/kb/` | Seed research records. They are **synthetic**, written for this project |
-| `recordings/` | Recorded answers of a real model run, for replay without a key |
+| `recordings/` | Recorded answers of live model reviews, for replay without a key |
+| `docs/safety_evaluation.md` | The result of the safety evaluation: ten deliberate mistakes, ten Holds |
 | `settings.toml` | Every non-secret setting. Secrets live only in `.env` |
 | `tests/` | The test suite |
 
 Each user works in their own space: every user-owned table carries the user's id and is protected by
 PostgreSQL row-level security. Market data and the strategy catalog are shared.
 
+## For capstone reviewers
+
+The quickest way to review is the hosted application: the address and a read-only login are in the report.
+Start on the **AI Deck**. It opens on reviews answered by the live model; the "Reviews" filter also lists
+replays and test scenarios. Select a review to see its flow, each agent's steps and tool calls, the
+Tree of Thought, the scores against Hold, the backtest and the decision. **Portfolio** shows the trades of
+the run selected at the top right, and each symbol opens that trade's life cycle.
+
+> **Please note: the code cannot be run end to end from this repository alone.** The PostgreSQL database
+> needs market data (daily and intraday price bars), and no sample data is included here. Without it the
+> backtest, the agent reviews and most pages have nothing to work on. The hosted application is therefore
+> the intended way to review the system; the steps below are for anyone who has a sample folder.
+
 ## Run it yourself
 
 You need Docker, Python 3.12 and [uv](https://docs.astral.sh/uv/). Nothing below needs an API key.
 
-**Market data is not part of this repository.** Reviewers of the capstone are given a login to the hosted
-application, which runs on the full data. To run the system on your own machine you need a sample folder
-(daily and 5-minute bars as gzipped CSV files, in the layout `sample-export` writes; see
-`src/mintvyuha/data/sample.py`). Ask the author for one, or export your own from a full database.
+**What you need first: a sample folder.** It holds daily and 5-minute bars as gzipped CSV files, in the
+layout `sample-export` writes (see `src/mintvyuha/data/sample.py`). Ask the author for one, or export your
+own from a full database. The test suite (step 7) is the one part that runs without it: it builds its own
+small data set.
 
 **1. Install and start the database**
 
@@ -85,7 +103,8 @@ uv run python -m mintvyuha.cli runs --user demo
 ```
 
 The password is typed at a hidden prompt (at least 12 characters). `runs` lists the stored run; its number is
-used below as `1`.
+used below as `1`. Orders are filled on 5-minute bars by default; `--bars 15M` or `--bars 1H` runs a period
+for which only coarser bars are stored.
 
 **4. Run an agent review without a model**
 
@@ -97,7 +116,8 @@ uv run python -m mintvyuha.cli agents-run --user demo --run 1 \
 A **test scenario** supplies the agents' answers, so the review is repeatable and can reach a proposal. Everything
 else is real: the gate, the regime rules, the scorecards, every code check, the scoring weights, the margin rule and
 the backtest of the change. The review is stored and labelled as a test scenario, apart from live reviews.
-The backtest inside it can take a few minutes.
+The backtest inside it can take a few minutes. A second scenario, `revise_after_feedback.json`, shows the
+revision round: a change refused in round 1 is revised after feedback and then backtested.
 
 **5. Run the safety evaluation**
 
@@ -145,6 +165,9 @@ Spending is capped per run, per user per day and for all users per month (`[agen
 - A sample holds daily and 5-minute bars for the stocks one backtest traded, taken from the full database this
   project was developed on. With fewer stocks to choose from, plans and results differ from the full market.
   If the gate says there are too few trades to judge, the sample is too small for that period.
+- `recordings/live_run64.json` and `recordings/live_run33.json` are live reviews of two runs on the full
+  database: in the first the change did not beat Hold and went through the revision round; in the second it
+  beat Hold and the backtest refused it. Both ended in Hold.
 - `recordings/run5_review.json` holds the answers of a real model reviewing a run on the **full** database.
   It does not fit a run on the sample; the safety evaluation uses it for exactly that case, to show that a
   recording which does not fit ends in Hold.
@@ -156,12 +179,17 @@ deliberately the smallest set of functions that shows the core agentic concepts 
 tools over MCP, retrieval, Tree of Thought, multi-agent coordination, guardrails and human approval.
 
 Built: the data layer and quality counts, a plug-in strategy, planning and simulated execution for the swing
-horizon, versioned settings, research memory, the six-stage agent review with approval, record and replay,
+horizon, versioned settings, research memory, the agent review with a revision round and approval, tools over MCP, record and replay,
 the safety evaluation, user isolation, and the five web pages.
 
 Planned for the live-trading phase: a broker connection (live data and real orders), a scheduler,
 notifications, backups, intraday runs, and a real-trading switch. Each page marks these as planned and shows
 only what has actually run.
+
+## How it was built
+
+The application was built with assistance from Claude (Anthropic); `CLAUDE.md` holds the working rules given
+to it. The problem, the design decisions and the review of every change are the author's.
 
 ## Settings and secrets
 
