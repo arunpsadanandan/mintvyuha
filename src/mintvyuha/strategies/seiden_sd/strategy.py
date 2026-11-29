@@ -66,6 +66,15 @@ class SeidenStrategy:
         return tuple(TimeframeNeed(tf, scan_days(tf, params) + WARMUP_DAYS[tf], role)
                      for tf, role in TIMEFRAMES[horizon])
 
+    def chart_marks(self, detail: dict) -> dict:
+        """The zone of a stored setup, for the trade page's chart and life cycle (optional part of the contract)."""
+        low, high = sorted((float(detail["distal"]), float(detail["proximal"])))
+        kind = detail.get("kind", "zone")
+        text = (f"{detail.get('pattern', '')} {kind} zone {low:,.2f} to {high:,.2f} · {detail.get('base_count', '?')} base candle(s) · "
+                f"{detail.get('state', '')}, {detail.get('touches', 0)} touch(es) before this plan").strip()
+        return {"area": {"label": f"{kind.capitalize()} zone", "low": low, "high": high, "from": detail.get("leg_in_at")},
+                "events": [{"at": detail.get("leg_out_at"), "title": "Zone formed", "text": text}]}
+
     def find_setups(self, symbol, horizon, bars, params, as_of) -> list[Setup]:
         return [c["setup"] for c in self.evaluate(symbol, horizon, bars, params, as_of) if c["accepted"]]
 

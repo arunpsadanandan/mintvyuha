@@ -86,6 +86,12 @@ class Strategy(Protocol):
     def find_setups(self, symbol: str, horizon: str, bars: dict[str, pd.DataFrame],
                     params: dict[str, Any], as_of: pd.Timestamp) -> list[Setup]: ...
 
+    # Optional, not part of the contract check: how one of this strategy's setups is drawn on a price chart.
+    # chart_marks(detail) takes a Setup.detail as it was stored with a plan and returns
+    #   {"area": {"label": str, "low": float, "high": float, "from": <timestamp>},
+    #    "events": [{"at": <timestamp>, "title": str, "text": str}, ...]}
+    # A strategy without it is charted with its entry, stop and target only.
+
 
 def resolve_params(strategy: Strategy, horizon: str, values: dict[str, Any] | None = None) -> dict[str, Any]:
     """Defaults for the horizon, overridden by `values`. Refuses unknown keys and out-of-range values (FSD STF-019)."""

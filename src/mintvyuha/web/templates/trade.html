@@ -16,12 +16,12 @@
 <div class="grid" style="grid-template-columns:1.5fr 1fr">
  <div class="card"><div class="ch"><h3>Life cycle</h3><span class="meta">{{ t.steps | length }} recorded steps, oldest first</span></div>
   <div class="tlwrap" style="height:auto;max-height:none"><div class="tl">
-  {% for s in t.steps %}{% set colour = {'plan': '#8b98a5', 'entry': '#3b82f6', 'stop': '#f59e0b', 'target': '#22c55e', 'exit': '#a78bfa', 'refused': '#ef4444'}[s.kind] %}
-   <div class="step" style="margin-bottom:10px"><div class="ic" style="background:{{ colour }}">{{ {'plan': 'P', 'entry': 'E', 'stop': 'S', 'target': 'T', 'exit': 'X', 'refused': '!'}[s.kind] }}</div>
+  {% for s in t.steps %}{% set colour = {'setup': '#14b8a6', 'plan': '#8b98a5', 'entry': '#3b82f6', 'stop': '#f59e0b', 'target': '#22c55e', 'progress': '#64748b', 'exit': '#a78bfa', 'closed': '#a78bfa', 'refused': '#ef4444'}[s.kind] %}
+   <div class="step" style="margin-bottom:10px"><div class="ic" style="background:{{ colour }}">{{ {'setup': 'Z', 'plan': 'P', 'entry': 'E', 'stop': 'S', 'target': 'T', 'progress': '%', 'exit': 'X', 'closed': 'C', 'refused': '!'}[s.kind] }}</div>
     <div class="who">{{ s.title }}<span class="t">{{ s.ts | ist('%d %b %Y %H:%M') if s.ts else s.day.strftime('%d %b %Y') }}</span></div>
     <div class="body">{{ s.text }}</div></div>{% endfor %}
   </div></div>
-  <div class="legend"><b>Legend</b><span><span class="k">P</span> planned</span><span><span class="k">E</span> entered</span><span><span class="k">S</span> stop-loss trailed</span><span><span class="k">T</span> target expanded</span><span><span class="k">X</span> exit</span><span><span class="k">R</span> one unit of risk: what the trade loses if its first stop is hit</span></div>
+  <div class="legend"><b>Legend</b><span><span class="k">Z</span> setup formed</span><span><span class="k">P</span> planned</span><span><span class="k">E</span> entered</span><span><span class="k">S</span> stop-loss trailed</span><span><span class="k">T</span> target expanded</span><span><span class="k">%</span> progress while held</span><span><span class="k">X</span> exit order</span><span><span class="k">C</span> closed</span><span><span class="k">R</span> one unit of risk: what the trade loses if its first stop is hit</span></div>
  </div>
  <div class="card"><div class="ch"><h3>What the strategy saw</h3><span class="meta">stored with the plan</span></div>
   {% if t.checks %}<div class="tw"><table><thead><tr><th>Rule</th><th style="text-align:right">Value</th><th>Needed</th><th></th></tr></thead><tbody>
@@ -30,4 +30,59 @@
    {% else %}<span style="color:var(--muted)">Nothing was stored with this plan.</span>{% endif %}</div>
  </div>
 </div>
+
+{% if t.progress %}
+<div class="card" style="margin-top:14px"><div class="ch"><h3>Position progress</h3><span class="meta">entry {{ t.position.entry_price | num }} · first stop {{ t.position.initial_stop | num }} · first target {{ t.first_target | num }} · {{ t.position.status }}{% if t.peak %} · best while held {{ t.peak.price | num }} ({{ '%+.2f' | format(t.peak.pct) }}%){% endif %}</span></div>
+ <div class="tw" style="max-height:none"><table><thead><tr><th>When</th><th>Event</th><th style="text-align:right">Price</th><th style="text-align:right">Stop-loss</th><th style="text-align:right">Δ stop %</th><th style="text-align:right">Target</th><th style="text-align:right">Δ target %</th><th style="text-align:right">Result ₹</th><th style="text-align:right">Result %</th></tr></thead><tbody>
+ {% for r in t.progress %}<tr{% if r.event != 'close' %} style="background:rgba(59,130,246,.08)"{% endif %}>
+  <td class="m">{{ r.when | ist('%d %b %H:%M') if r.event != 'close' else r.when.strftime('%d %b') ~ ' close' }}</td>
+  <td>{% if r.event == 'entry' %}<span class="st f">▲ entry</span>{% elif r.event == 'exit' %}<span class="st {{ 'f' if r.value >= 0 else 'r' }}">▼ {{ (t.position.exit_reason or 'exit') | replace('_', ' ') }}</span>{% else %}close{% endif %}
+   {% if r.stop_moved %}<span class="tag a" title="The stop-loss was trailed on this day">stop trailed</span>{% endif %}{% if r.target_moved %} <span class="tag g" title="The target was expanded on this day">target expanded</span>{% endif %}</td>
+  <td class="n">{{ r.price | num }}</td><td class="n">{{ r.stop | num }}</td><td class="n">{{ '%+.2f' | format(r.stop_pct) }}%</td><td class="n">{{ r.target | num }}</td><td class="n">{{ '%+.2f' | format(r.target_pct) }}%</td>
+  <td class="n {{ 'pos' if r.value >= 0 else 'neg' }}">{{ r.value | signed_inr }}</td><td class="n {{ 'pos' if r.pct >= 0 else 'neg' }}">{{ '%+.2f' | format(r.pct) }}%</td></tr>{% endfor %}
+ </tbody></table></div>
+ <div class="legend"><b>Reading the rows</b><span>▲ entry and ▼ exit are the fills</span><span>plain rows are daily closes, with the stop-loss and target in force at the end of that day</span><span>Δ % is measured from the first stop and first target</span><span>the exit row’s result is after charges; the others are before</span></div>
+</div>{% endif %}
+{% if t.chart %}
+<div class="card" style="margin-top:14px"><div class="ch"><h3>Price chart</h3><span class="meta">{{ t.plan.symbol }} · daily candles{% if t.area %} · {{ t.area.label | lower }} shaded{% endif %}</span></div>
+ <div id="tchart" style="height:460px;margin:6px 10px 0"></div>
+ <div class="legend"><b>Legend</b><span style="color:#22c55e">■ up day</span><span style="color:#ef4444">■ down day</span>{% if t.area %}<span>▭ {{ t.area.label | lower }} (low to high)</span>{% endif %}<span>▲ entry</span><span>▼ exit (green = profit, red = loss)</span><span style="color:#f59e0b">— stop-loss as it trailed</span><span style="color:#22c55e">– – target as it expanded</span><span>● a day the stop or target moved</span><span>⋯ best price while held</span></div>
+</div>
+<script src="/static/echarts.min.js"></script>
+<script>
+(function(){
+ const D={{ t.chart | tojson }}, el=document.getElementById('tchart'); if(!el||!window.echarts) return;
+ const up='#22c55e', down='#ef4444', txt='#8b98a5', grid='rgba(139,152,165,.14)';
+ const pts=[], lines=[];
+ if(D.entry) pts.push({name:'entry',coord:[D.entry.day,D.entry.price],symbol:'triangle',symbolSize:14,itemStyle:{color:'#3b82f6'},label:{show:true,formatter:'ENTRY '+D.entry.price.toFixed(2),position:'left',color:'#93c5fd',fontSize:11}});
+ if(D.exit) pts.push({name:'exit',coord:[D.exit.day,D.exit.price],symbol:'triangle',symbolRotate:180,symbolSize:14,itemStyle:{color:D.exit.won?up:down},label:{show:true,formatter:D.exit.reason.toUpperCase()+' '+D.exit.price.toFixed(2),position:(D.exit.won===D.long)?'top':'bottom',color:D.exit.won?up:down,fontSize:11}});
+ D.moves.forEach(m=>pts.push({coord:[m.day,m.price],symbol:'circle',symbolSize:8,itemStyle:{color:m.kind==='stop'?'#f59e0b':up},label:{show:false}}));
+ if(!D.entry){lines.push({yAxis:D.planned.entry,name:'planned entry',lineStyle:{color:'#3b82f6',type:'dashed'},label:{formatter:'planned entry {c}',color:'#93c5fd',fontSize:11}});
+              lines.push({yAxis:D.planned.stop,lineStyle:{color:'#f59e0b',type:'dashed'},label:{formatter:'planned stop {c}',color:'#f59e0b',fontSize:11,position:'insideEndBottom'}});
+              lines.push({yAxis:D.planned.target,lineStyle:{color:up,type:'dashed'},label:{formatter:'planned target {c}',color:up,fontSize:11,position:'insideEndTop'}});}
+ if(D.area){lines.push({yAxis:D.area.high,lineStyle:{color:'rgba(20,184,166,.7)',type:'dotted'},label:{formatter:D.area.label.toLowerCase()+' high {c}',color:'#5eead4',position:'insideStartTop',fontSize:11}});
+            lines.push({yAxis:D.area.low,lineStyle:{color:'rgba(20,184,166,.7)',type:'dotted'},label:{formatter:D.area.label.toLowerCase()+' low {c}',color:'#5eead4',position:'insideStartBottom',fontSize:11}});}
+ if(D.peak) lines.push({yAxis:D.peak.price,lineStyle:{color:'#38bdf8',type:'dotted'},label:{formatter:'best '+(D.peak.pct>=0?'+':'')+D.peak.pct+'%',color:'#38bdf8',position:'insideEndTop'}});
+ const area=D.area?{silent:true,itemStyle:{color:'rgba(20,184,166,.16)',borderColor:'rgba(20,184,166,.5)',borderWidth:1},label:{show:false},
+   data:[[{xAxis:D.area.from,yAxis:D.area.low},{xAxis:D.dates[D.dates.length-1],yAxis:D.area.high}]]}:undefined;
+ const lows=D.candles.map(c=>c[2]).concat(D.area?[D.area.low]:[],D.planned.stop), highs=D.candles.map(c=>c[3]).concat(D.planned.target, D.target.filter(v=>v!=null));
+ const lo=Math.min(...lows), hi=Math.max(...highs), pad=(hi-lo)*.06;
+ const chart=echarts.init(el,null,{renderer:'svg'});
+ chart.setOption({animation:false,backgroundColor:'transparent',
+  tooltip:{trigger:'axis',axisPointer:{type:'cross'},backgroundColor:'#0f1722',borderColor:'#243044',textStyle:{color:'#e6edf3',fontSize:12}},
+  axisPointer:{link:[{xAxisIndex:'all'}]},
+  grid:[{left:24,right:150,top:16,height:300},{left:24,right:150,top:340,height:70}],
+  xAxis:[{type:'category',data:D.dates,axisLine:{lineStyle:{color:grid}},axisLabel:{show:false},axisTick:{show:false}},
+         {type:'category',gridIndex:1,data:D.dates,axisLine:{lineStyle:{color:grid}},axisLabel:{color:txt,fontSize:11},axisTick:{show:false}}],
+  yAxis:[{scale:true,min:+(lo-pad).toFixed(2),max:+(hi+pad).toFixed(2),position:'right',splitLine:{lineStyle:{color:grid}},axisLabel:{color:txt,fontSize:11}},
+         {gridIndex:1,position:'right',splitNumber:2,splitLine:{show:false},axisLabel:{show:false}}],
+  dataZoom:[{type:'inside',xAxisIndex:[0,1]}],
+  series:[{name:'{{ t.plan.symbol }}',type:'candlestick',data:D.candles,itemStyle:{color:up,color0:down,borderColor:up,borderColor0:down},
+           markArea:area,markPoint:{data:pts},markLine:{symbol:'none',silent:true,data:lines}},
+          {name:'stop-loss',type:'line',step:'end',data:D.stop,symbol:'none',connectNulls:false,lineStyle:{color:'#f59e0b',width:2}},
+          {name:'target',type:'line',step:'end',data:D.target,symbol:'none',connectNulls:false,lineStyle:{color:up,width:1.6,type:'dashed'}},
+          {name:'volume',type:'bar',xAxisIndex:1,yAxisIndex:1,data:D.volume.map((v,i)=>({value:v,itemStyle:{color:D.candles[i][1]>=D.candles[i][0]?'rgba(34,197,94,.45)':'rgba(239,68,68,.45)'}}))}]});
+ window.addEventListener('resize',()=>chart.resize());
+})();
+</script>{% endif %}
 {% endblock %}

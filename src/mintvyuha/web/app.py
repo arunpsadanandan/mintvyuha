@@ -24,7 +24,7 @@ from mintvyuha.config import LLM
 from mintvyuha.data.db import connect, user_session
 from mintvyuha.tools import readers
 from mintvyuha.tools.base import ToolContext
-from mintvyuha.web import auth, dash, planner, queries, settings_page
+from mintvyuha.web import auth, dash, planner, queries, settings_page, trade_view
 
 HERE = Path(__file__).parent
 COOKIE = "mv_session"
@@ -219,6 +219,7 @@ def trade(request: Request, plan: int | None = None, position: int | None = None
         return RedirectResponse("/login", status_code=303)
     with user_session(user["user_id"]) as c:
         found = queries.trade(c, plan, position)
+        found = found and trade_view.enrich(c, found)
     if found is None:
         return RedirectResponse("/portfolio", status_code=303)
     back = back if back.startswith("/") and not back.startswith("//") else "/portfolio"

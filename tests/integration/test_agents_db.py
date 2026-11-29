@@ -897,3 +897,19 @@ def test_a_scripted_scenario_can_hold_a_revision_and_the_ai_deck_shows_both_roun
     assert out["result"] == "proposal" and state["rounds"] == 2 and state["proposal"]["new_value"] == 2.5
     page = signed_in_client(NAMES[0], "trader").get(f"/aideck?id={out['agent_run_id']}").text
     assert "Round 1 ended:" in page and "Sent back to Metis" in page and "code checks" in page and "2 <span" in page
+
+
+def test_the_trade_page_adds_daily_progress_and_a_chart(world):
+    """PRT-006: each day held has the stop and target in force and the result at the close; the exit row is the fill."""
+    from mintvyuha.web import queries, trade_view
+    with user_session(world.owner) as c:
+        run = next(r for r in queries.runs(c) if r["run_id"] == world.run)
+        rows, _, _ = queries.picks(c, run, None, status="entered")
+        seen = trade_view.enrich(c, queries.trade(c, plan_id=rows[0]["plan_id"]))
+    position, progress = seen["position"], seen["progress"]
+    assert progress[0]["event"] == "entry" and progress[0]["value"] == 0 and progress[0]["stop"] == position["initial_stop"]
+    assert progress[-1]["event"] == "exit" and progress[-1]["value"] == position["pnl"]
+    assert seen["steps"][-1]["kind"] == "closed" and "after charges" in seen["steps"][-1]["text"]
+    assert seen["chart"] is None or len(seen["chart"]["dates"]) == len(seen["chart"]["candles"])     # no bars for test symbols
+    page = signed_in_client(NAMES[0], "trader").get(f"/portfolio/trade?plan={rows[0]['plan_id']}").text
+    assert "Position progress" in page and "Reading the rows" in page
